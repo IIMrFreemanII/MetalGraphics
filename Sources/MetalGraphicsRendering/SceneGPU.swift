@@ -17,7 +17,7 @@ struct RenderFailure: LocalizedError {
   var errorDescription: String? { message }
 }
 
-/// The fixed-size head of the uniforms buffer. `maxLights` GPULight values follow it.
+/// The fixed-size head of the uniforms buffer. `mostDrawnLights` GPULight values follow it.
 private struct UniformsHeader {
   var viewProjection: simd_float4x4
   var cameraPosition: SIMD4<Float>
@@ -36,7 +36,7 @@ private struct GPULight {
   var params: SIMD4<Float>
 }
 
-private let uniformsLength = MemoryLayout<UniformsHeader>.stride + RenderScene.maxLights * MemoryLayout<GPULight>.stride
+private let uniformsLength = MemoryLayout<UniformsHeader>.stride + RenderScene.mostDrawnLights * MemoryLayout<GPULight>.stride
 
 private struct Instance {
   var model: simd_float4x4
@@ -961,6 +961,8 @@ public final class SceneGPU {
     // An effect shows what it makes and hair itself, not the shape that stands for them.
     for object in scene.objects where object.isStandIn { options.hidden.insert(object.id) }
     options.hidden.formUnion(scene.hiddenByOperations)
+    // Before the copies are made: they have lamps too.
+    if scene.hasOtherLamps { scene.lights = scene.drawnLights(around: camera.target).lights }
     // Copies are selected and pointed at with the object they stand on too.
     let owners: [UUID: UUID]
     scene.water = try rains.water(scene, camera, aspect: Float(pixelSize.x) / Float(pixelSize.y), live: options.studio.mode != .pathTraced, on: device)
@@ -2193,9 +2195,9 @@ public final class SceneGPU {
     }
   }
 
-  /// Writes the header and up to `maxLights` lights straight into the frame's buffer: no allocation.
+  /// Writes the header and up to `mostDrawnLights` lights straight into the frame's buffer: no allocation.
   private func writeUniforms(scene: RenderScene, camera: OrbitCamera, aspect: Float, options: SceneDrawOptions, into buffer: any MTLBuffer) {
-    let count = min(scene.lights.count, RenderScene.maxLights)
+    let count = min(scene.lights.count, RenderScene.mostDrawnLights)
     let header = UniformsHeader(viewProjection: camera.viewProjection(aspect: aspect),
                                 cameraPosition: SIMD4(camera.position, 1),
                                 counts: [UInt32(count), scene.shadowsEnabled ? 1 : 0,

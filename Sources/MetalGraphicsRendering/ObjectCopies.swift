@@ -38,6 +38,8 @@ extension SceneObject {
     var object = SceneObject(shape: .mesh, name: prototype.name, id: id, transform: SceneTransform(position: transform.position, rotation: transform.rotation),
                              material: prototype.material)
     object.mesh = mesh
+    object.seen = prototype.seen
+    object.kin = [prototype.id, self.id]
     return object
   }
 
@@ -72,6 +74,12 @@ extension RenderScene {
   /// Makes what the operations of an object gave its own: they are forgotten, and each set of copies becomes an object after it.
   /// Returns the ids of the new objects.
   @discardableResult public mutating func bakeOperations(of id: UUID) -> [UUID] {
+    let made = layOutCopies(of: id)
+    for i in objects.indices where !objects[i].kin.isEmpty && made.contains(objects[i].id) { objects[i].kin = [] }
+    return made
+  }
+  /// The same for a picture: each of the new objects says what it is a copy of, and what it stands on (`SceneObject.kin`).
+  @discardableResult public mutating func layOutCopies(of id: UUID) -> [UUID] {
     guard let index = objects.firstIndex(where: { $0.id == id }) else { return [] }
     let owner = objects[index]
     let made = owner.copies.compactMap { copies in

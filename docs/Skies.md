@@ -1,4 +1,4 @@
-# Skies, studios and lamps with a size
+# Skies, studios and lamps
 
 What lights a scene from all sides (`StudioWorld`): the plain sky, a picture, or one that is worked out from a few
 numbers. And what a lamp's size is for. In `MetalGraphicsRendering`, but for the day sky, which is
@@ -50,6 +50,35 @@ Limits: the sun is above the horizon, there are no clouds, and seen from the gro
 `SceneLight.angle` says how wide a sun is, in degrees (the real one: 0.53), and `radius` how large a bulb or a spot is, in metres. 0, which is what an old scene has, is a point:
 its shadows have no soft edge. `giveSize()` gives a lamp what a real one has. Rectangles always had their `size`. Metal still draws suns, bulbs and spots as points.
 
+## Lamps of all kinds
+
+```swift
+// A headlamp on a part of a car. Its place and direction are in the space of that part.
+var lamp = SceneLight(kind: .spot, name: "Headlamp", direction: [0, 0, 1], position: [0, 0, 0.5], intensity: 40)
+lamp.profile = LampBeam(.lowBeam)
+lamp.mount = LampMount(car.id, part: "headlamp")
+lamp.temperature = 4300
+scene.lights.append(lamp)
+```
+
+- **Kinds.** Beside suns, bulbs, spots and rectangles (`area`) there are `disc`, an ellipse of `size`, and `tube`, `length` long and round, with `radius`. `direction` is where a disc shines, and for a tube it runs along the tube.
+- **Colour.** `temperature` is in kelvin (1000 to 12000): the colour of a glowing body or of daylight, as bright as white. `color` is then a filter over it.
+- **Beams.** `profile` is how a spot shares its light among directions: one of ours by name (`LampBeam.Kind`: `downlight`, `pinSpot`, `flood`, `wallWasher`, `street`, `lowBeam`, `highBeam`, `shade`) or a maker's IES file
+  (`LampBeam(ies:name:)`). Only the shape counts: the brightest direction gives `intensity`, and `spotAngle` does not count. In the lamp's own frame x is its left, y up and z where it shines. The angles of a type C file count
+  away from that axis, and round it from the lamp's left (0) towards its top (90). Files of types A and B are turned into the same.
+- **Pictures.** `picture` is a slide before a spot, over all of its cone, or what an area or a disc shows. White lets all light through.
+- **Shaping.** `doors` (`BarnDoors`) are four leaves that cut the beam of any lamp but a sun. `spread` (1 to 180 degrees) narrows an area or a disc, as a grid does. `roll` turns a lamp round its direction, clockwise seen from behind.
+- **On things.** `mount` (`LampMount`) puts a lamp on an object or on a part of an assembly. It goes with that, and there is one more for each copy of it. A part has its `size` in its space, so a position on it is scaled
+  by that. `lampPlaces()` says where every lamp stands in a posed scene, and `seated(_:on:)` gives a lamp's numbers for taking it on or off a thing without moving it.
+- **Who is lit and seen.** `lights` says which objects a lamp shines on, `shadows` which of them throw shadows in its light (`ObjectSet`: `only` or `except`). A scene has at most four different sets of shadows.
+  `SceneObject.seen` (`ObjectSeen`) says whether the camera and mirrors see an object, and whether it throws a shadow.
+- **Layers.** Lamps with the same `layer` share one when a picture is taken apart into its lights.
+- **How many.** A scene keeps 256 lamps (`RenderScene.maxLights`), 16,384 with those on copies (`RenderScene.mostLamps`).
+- **Metal** draws eight (`drawnLights(around:)`): of more, the suns and then those that give most to what the camera looks at. It folds `temperature` into the colour, draws a disc as a rectangle that is as large, a tube as a point,
+  and a spot with a `profile` as a plain spot as wide as the beam reaches, or as a point. It leaves out `picture`, `doors`, `spread`, `roll`, `lights`, `shadows` and `seen`. The path tracer on NVIDIA GPUs draws all the lamps.
+
+A scene that has more than eight lamps, or uses any of this, is saved with version 14. Others are saved as before.
+
 ## Tests
 
-`python3 Tools/test.py MetalGraphicsEffectsTests.DaySkyTests MetalGraphicsRenderingTests.MadeSkyTests MetalGraphicsRenderingTests.SceneTests`
+`python3 Tools/test.py MetalGraphicsEffectsTests.DaySkyTests MetalGraphicsRenderingTests.MadeSkyTests MetalGraphicsRenderingTests.SceneTests MetalGraphicsRenderingTests.LampBeamTests MetalGraphicsRenderingTests.SceneLampsTests MetalGraphicsRenderingTests.SceneLightingGPUTests`

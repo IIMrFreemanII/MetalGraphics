@@ -191,6 +191,10 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
   public var air: SceneAirMark?
   /// Whether hair that moves stays out of it.
   public var stopsHair = false
+  /// By whom it is seen. Nil is by all.
+  public var seen: ObjectSeen?
+  /// Only in a posed scene, where lamps ask for it that shine on some things only: the object that it is a part of, and for a copy that of which it is one and that on which it stands. Never saved.
+  public var kin: [UUID] = []
   /// What is done to its mesh, step by step. `setOperations` and `workOut` change it.
   public internal(set) var operations: ObjectOperations?
   /// What the operations have put on it: other objects, many times.
@@ -233,7 +237,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     self.material = material
   }
 
-  private enum CodingKeys: String, CodingKey { case id, name, shape, transform, material, color, mesh, generator, physics, rig, assembly, anatomyLayer, grasps, clip, path, effect, groom, air, stopsHair, operations, copies }
+  private enum CodingKeys: String, CodingKey { case id, name, shape, transform, material, color, mesh, generator, physics, rig, assembly, anatomyLayer, grasps, clip, path, effect, groom, air, stopsHair, seen, operations, copies }
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -256,6 +260,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     groom = try c.decodeIfPresent(SceneGroom.self, forKey: .groom)
     air = try c.decodeIfPresent(SceneAirMark.self, forKey: .air)
     stopsHair = try c.decodeIfPresent(Bool.self, forKey: .stopsHair) ?? false
+    seen = try c.decodeIfPresent(ObjectSeen.self, forKey: .seen)
     operations = try c.decodeIfPresent(ObjectOperations.self, forKey: .operations)
     copies = try c.decodeIfPresent([ObjectCopies].self, forKey: .copies) ?? []
     physics = try c.decodeIfPresent(RigidSettings.self, forKey: .physics)
@@ -285,6 +290,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     try c.encodeIfPresent(groom, forKey: .groom)
     try c.encodeIfPresent(air, forKey: .air)
     if stopsHair { try c.encode(true, forKey: .stopsHair) }
+    try c.encodeIfPresent(seen, forKey: .seen)
     try c.encodeIfPresent(operations, forKey: .operations)
     if !copies.isEmpty { try c.encode(copies, forKey: .copies) }
     try c.encodeIfPresent(physics, forKey: .physics)
@@ -297,16 +303,17 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
   }
 }
 
-public enum SceneLightKind: String, Codable, CaseIterable, Sendable { case directional, point, spot, area }
+/// `area` is a rectangle and `disc` an ellipse, both of `size`. A `tube` glows along `direction`.
+public enum SceneLightKind: String, Codable, CaseIterable, Sendable { case directional, point, spot, area, disc, tube }
 
 public struct SceneLight: Identifiable, Codable, Equatable, Sendable {
   public var id: UUID
   public var name: String
   public var kind: SceneLightKind
-  /// Directional: world direction from the scene toward the light. Spot: the direction the
-  /// spot shines (from the light into the scene). Unused for point.
+  /// Directional: world direction from the scene toward the light. Spot, area and disc: the direction
+  /// they shine (from the light into the scene). Tube: along it. Unused for point.
   public var direction: SIMD3<Float>
-  /// Point and spot.
+  /// Of all but a directional light. On a thing (`mount`) it and `direction` are in the space of that.
   public var position: SIMD3<Float>
   /// Display sRGB components in 0...1.
   public var color: SIMD3<Float>
@@ -317,11 +324,36 @@ public struct SceneLight: Identifiable, Codable, Equatable, Sendable {
   /// Degrees, outer half-angle 1...89.
   public var spotAngle: Float
   public var castsShadows: Bool
+  /// Metres, of an area and a disc: how wide it is along its left, and how high.
   public var size: SIMD2<Float>?
   /// Degrees, how wide a sun is in the sky, 0...90. Nil is a point, whose shadows have a sharp edge.
   public var angle: Float?
-  /// Metres, how large a bulb or a spot is, 0...100. Nil is a point.
+  /// Metres, how large a bulb or a spot is, 0...100. Nil is a point. Of a tube, how thick: nil is `tubeRadius`.
   public var radius: Float?
+
+  // All of the following came with version 14 of a scene file, and nil is as before.
+  /// Whether it is off: `isOn` says it.
+  var off: Bool?
+  /// Kelvin, 1000...12000: the colour that a glowing body or daylight of that temperature has. `color` is then a filter over it.
+  public var temperature: Float?
+  /// Metres, of a tube, 0.01...1000. Nil is `tubeLength`.
+  public var length: Float?
+  /// Of a spot: how strong it is in each direction. In the brightest it gives `intensity`. `spotAngle` does not count then.
+  public var profile: LampBeam?
+  /// A slide in front of a spot, over all of its cone, or what an area or a disc shows. White lets all light through.
+  public var picture: SceneImage?
+  /// What cuts its beam, for all kinds but a directional light.
+  public var doors: BarnDoors?
+  /// Degrees, how wide an area or a disc spreads its light, 1...180. Nil is 180: to all sides, as from paper. Less is as with a grid before it, and in its middle as bright as without.
+  public var spread: Float?
+  /// Degrees, how far the lamp is turned round its direction, clockwise as seen from behind it.
+  public var roll: Float?
+  /// What it sits on. It goes with that, and with its copies.
+  public var mount: LampMount?
+  /// Which objects it shines on, and which of them throw shadows in its light. Nil is all.
+  public var lights: ObjectSet?, shadows: ObjectSet?
+  /// Lamps with the same name share a layer when a picture is taken apart into its lights. Nil is one of its own.
+  public var layer: String?
 
   /// The size of a real sun and a real bulb.
   public static let sunAngle: Float = 0.53, bulbRadius: Float = 0.03
@@ -331,7 +363,8 @@ public struct SceneLight: Identifiable, Codable, Equatable, Sendable {
     switch kind {
     case .directional: angle = Self.sunAngle
     case .point, .spot: radius = Self.bulbRadius
-    case .area: break
+    case .tube: (length, radius) = (Self.tubeLength, Self.tubeRadius)
+    case .area, .disc: break
     }
   }
 
@@ -341,6 +374,8 @@ public struct SceneLight: Identifiable, Codable, Equatable, Sendable {
     case .point: return "Point Light"
     case .spot: return "Spot Light"
     case .area: return "Area Light"
+    case .disc: return "Disc Light"
+    case .tube: return "Tube Light"
     }
   }
 
@@ -363,6 +398,7 @@ public struct SceneLight: Identifiable, Codable, Equatable, Sendable {
     if let size, !(size.min() > 0 && size.max() <= 10000 && size.x.isFinite && size.y.isFinite) { return false }
     if let angle, !(0...90).contains(angle) { return false }
     if let radius, !(0...100).contains(radius) { return false }
+    if problem != nil || picture?.valid == false { return false }
     guard direction.isFiniteVector, position.isFiniteVector, color.isFiniteVector,
           color.min() >= 0, color.max() <= 1,
           (0...10000).contains(intensity), (0.01...10000).contains(range), (1...89).contains(spotAngle) else { return false }
@@ -387,7 +423,9 @@ public struct RenderScene: Equatable, Sendable {
   public var rain = [SceneRain]()
   /// What rain leaves on it as it stands now. Never saved either.
   public var wetness: SceneWetness?
-  public static let maxLights = 8
+  /// The most lights that a scene keeps. Metal draws `mostDrawnLights` of them, renders on NVIDIA GPUs all.
+  public static let maxLights = 256
+  public static let mostDrawnLights = 8
   public static let defaultLightDirection: SIMD3<Float> = [-0.8, 1.2, 0.7]
 
   public var objects: [SceneObject]
@@ -506,7 +544,7 @@ public struct RenderScene: Equatable, Sendable {
     // Read the version before decoding version-specific fields.
     struct Header: Decodable { let version: Int }
     let version = try JSONDecoder().decode(Header.self, from: data).version
-    guard (1...13).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
+    guard (1...14).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
     let decoder = JSONDecoder()
     decoder.userInfo[SceneImages.key] = SceneImages()
     let file = try decoder.decode(FileContents.self, from: data)
@@ -533,6 +571,8 @@ public struct RenderScene: Equatable, Sendable {
     return scene
   }
 
+  /// Whether the scene holds what an app from before version 14 would lose or fail to read: more than eight lamps, what these are and do besides shining on everything, and who sees an object.
+  private var hasLamps: Bool { lights.count > 8 || lights.contains(where: \.isRich) || objects.contains { $0.seen != nil } }
   /// Whether the scene holds what an app from before version 12 would lose or fail to read: a sky worked out from a few numbers, what only a camera sees, mist, the layers of surfaces, and holes.
   private var isLayered: Bool {
     world?.made != nil || world?.backdrop != nil || world?.mist != nil || hasMaterial { $0.layers != nil || $0.graph?.feedsLayers == true || $0.opacityMap != nil }
@@ -571,7 +611,7 @@ public struct RenderScene: Equatable, Sendable {
     try validate()
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
+    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: hasLamps ? 14 : !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
     let encoder = JSONEncoder()
     // Older apps look for the pixels in each material.
     if file.version >= 5 { encoder.userInfo[SceneImages.key] = SceneImages() }
@@ -592,7 +632,11 @@ public struct RenderScene: Equatable, Sendable {
     var lightIDs = Set<UUID>()
     for light in lights {
       guard lightIDs.insert(light.id).inserted else { throw FileError(message: "Two lights have the same ID.") }
-      guard light.isValid else { throw FileError(message: "Invalid light \(light.name).") }
+      guard light.isValid else { throw FileError(message: "Invalid light \(light.name).\(light.problem.map { " " + $0 } ?? "")") }
+      if let mount = light.mount, !objects.contains(where: { $0.id == mount.object }) { throw FileError(message: "The light \(light.name) sits on an object that is not there.") }
+    }
+    guard Set(lights.compactMap(\.shadows)).count <= SceneLight.mostShadowSets else {
+      throw FileError(message: "The lights of a scene have at most \(SceneLight.mostShadowSets) different sets of objects that throw shadows.")
     }
     guard cameras.count <= Self.mostCameras else { throw FileError(message: "A scene keeps at most \(Self.mostCameras) cameras.") }
     var cameraIDs = Set<UUID>(), cameraNames = Set<String>()
@@ -607,6 +651,9 @@ public struct RenderScene: Equatable, Sendable {
     var meshes = [UUID: SceneMesh]()
     var images = [UUID: SceneImage]()
     if let image = world?.image { images[image.id] = image }
+    for case let image? in lights.map(\.picture) {
+      if let known = images.updateValue(image, forKey: image.id), known != image || known.pixels != image.pixels || known.file != image.file { throw FileError(message: "Conflicting pixels for a shared image.") }
+    }
     for object in objects {
       guard ids.insert(object.id).inserted else { throw FileError(message: "Two objects have the same ID.") }
       guard (object.shape == .mesh) == (object.mesh != nil) else { throw FileError(message: "Missing or unexpected mesh.") }
