@@ -32,6 +32,27 @@ extension SceneImage {
     _ = try context.startTask(toRender: image, from: image.extent, to: target, at: .zero).waitUntilCompleted()
   }
 
+  /// How solid each point of a picture is, from 0 to 255. Nil where all of it is.
+  private static func clearness(_ image: CGImage) -> [UInt8]? {
+    guard ![.none, .noneSkipFirst, .noneSkipLast].contains(image.alphaInfo) else { return nil }
+    var bytes = [UInt8](repeating: 0, count: image.width * image.height)
+    let drawn = bytes.withUnsafeMutableBytes { b in
+      guard let context = CGContext(
+        data: b.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width, space: CGColorSpaceCreateDeviceGray(),
+        bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return false }
+      context.setBlendMode(.copy)
+      context.interpolationQuality = .none
+      context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+      return true
+    }
+    return drawn && bytes.contains { $0 < 255 } ? bytes : nil
+  }
+  /// Whether some of a JPEG or PNG file is not solid.
+  public static func isClear(_ file: Data) -> Bool {
+    guard let source = CGImageSourceCreateWithData(file as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return false }
+    return clearness(image) != nil
+  }
+
   /// The numbers of a picture file. A test puts in a `draw` that fails.
   static func decode(_ file: Data, _ role: Role, draw: (CIImage, CIContext, CIRenderDestination) throws -> Void = SceneImage.draw) throws -> PicturePixels {
     let unreadable = StudioError.invalid("Unreadable image, or one above 16384 pixels.")
@@ -68,6 +89,12 @@ extension SceneImage {
       }
       guard drawn else { throw unreadable }
       return PicturePixels(width: w, height: h, layout: role == .color ? .color : grey ? .single : .plain, bytes: bytes)
+    case .opacity:
+      guard let source = CGImageSourceCreateWithData(file as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw unreadable }
+      let (w, h) = try size(image.width, image.height)
+      if let clear = clearness(image) { return PicturePixels(width: w, height: h, layout: .single, bytes: clear) }
+      let read = try decode(file, .data, draw: draw)
+      return read.layout == .single ? read : PicturePixels(width: w, height: h, layout: .single, bytes: stride(from: 0, to: read.bytes.count, by: 4).map { read.bytes[$0] })
     case .height:
       var values: [Float], w: Int, h: Int
       if let image = CIImage(data: file, options: [.colorSpace: NSNull()]), image.extent.width >= 1 {

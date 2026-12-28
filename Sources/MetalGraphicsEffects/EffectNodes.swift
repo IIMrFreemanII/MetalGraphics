@@ -137,6 +137,7 @@ public enum EffectNodeKind: String, Codable, WiredKind {
       return .init("Smoke Look", .look, inputs: [.init("gas", "Gas", .gas)], outputs: [.init("look", "Look", .look)], settings: [
         .init("color", "Colour", .color, .vector([0.8, 0.8, 0.8]), main: true, "The colour of the smoke in the light."),
         number("density", "Density", 0...20, "", 1, main: true, "Higher density makes the smoke harder to see through."),
+        number("onwards", "Onwards", 0...0.95, "", 0.5, "More of it lets light go through the smoke more straight: bright rims against the light. Only on NVIDIA GPUs."),
       ])
     case .fireLook:
       return .init("Fire Look", .look, inputs: [.init("gas", "Gas", .gas)], outputs: [.init("look", "Look", .look)], settings: [
