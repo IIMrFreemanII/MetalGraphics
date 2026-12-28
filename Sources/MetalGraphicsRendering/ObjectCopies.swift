@@ -39,6 +39,7 @@ extension SceneObject {
                              material: prototype.material)
     object.mesh = mesh
     object.seen = prototype.seen
+    object.standsIn = prototype.standsIn
     object.kin = [prototype.id, self.id]
     object.family = Variation.salt(prototype.id, self.id)
     return object

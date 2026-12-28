@@ -194,6 +194,9 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
   public var stopsHair = false
   /// By whom it is seen. Nil is by all.
   public var seen: ObjectSeen?
+  /// Whether it is there for a thing that the scene's photograph (`StudioWorld.photo`) shows. The camera sees the photograph in its place then, with the shadows, the reflections and the light of
+  /// all else on it, and for mirrors it looks like the photograph too. Without a photograph it is a thing like all others.
+  public var standsIn = false
   /// Only in a posed scene, where lamps ask for it that shine on some things only: the object that it is a part of, and for a copy that of which it is one and that on which it stands. Never saved.
   public var kin: [UUID] = []
   /// For the copies that an operation made: what stands for them in place of their id, which is another one in every picture. Never saved.
@@ -240,7 +243,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     self.material = material
   }
 
-  private enum CodingKeys: String, CodingKey { case id, name, shape, transform, material, color, mesh, generator, physics, rig, assembly, anatomyLayer, grasps, clip, path, effect, groom, air, stopsHair, seen, operations, copies }
+  private enum CodingKeys: String, CodingKey { case id, name, shape, transform, material, color, mesh, generator, physics, rig, assembly, anatomyLayer, grasps, clip, path, effect, groom, air, stopsHair, seen, standsIn, operations, copies }
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -264,6 +267,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     air = try c.decodeIfPresent(SceneAirMark.self, forKey: .air)
     stopsHair = try c.decodeIfPresent(Bool.self, forKey: .stopsHair) ?? false
     seen = try c.decodeIfPresent(ObjectSeen.self, forKey: .seen)
+    standsIn = try c.decodeIfPresent(Bool.self, forKey: .standsIn) ?? false
     operations = try c.decodeIfPresent(ObjectOperations.self, forKey: .operations)
     copies = try c.decodeIfPresent([ObjectCopies].self, forKey: .copies) ?? []
     physics = try c.decodeIfPresent(RigidSettings.self, forKey: .physics)
@@ -294,6 +298,7 @@ public struct SceneObject: Identifiable, Codable, Equatable, Sendable {
     try c.encodeIfPresent(air, forKey: .air)
     if stopsHair { try c.encode(true, forKey: .stopsHair) }
     try c.encodeIfPresent(seen, forKey: .seen)
+    if standsIn { try c.encode(true, forKey: .standsIn) }
     try c.encodeIfPresent(operations, forKey: .operations)
     if !copies.isEmpty { try c.encode(copies, forKey: .copies) }
     try c.encodeIfPresent(physics, forKey: .physics)
@@ -547,7 +552,7 @@ public struct RenderScene: Equatable, Sendable {
     // Read the version before decoding version-specific fields.
     struct Header: Decodable { let version: Int }
     let version = try JSONDecoder().decode(Header.self, from: data).version
-    guard (1...15).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
+    guard (1...16).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
     let decoder = JSONDecoder()
     decoder.userInfo[SceneImages.key] = SceneImages()
     let file = try decoder.decode(FileContents.self, from: data)
@@ -574,6 +579,8 @@ public struct RenderScene: Equatable, Sendable {
     return scene
   }
 
+  /// Whether the scene holds what an app from before version 16 would lose: a photograph, and what stands in for its things.
+  private var isPhotographed: Bool { world?.photo != nil || objects.contains(where: \.standsIn) }
   /// Whether the scene holds what an app from before version 15 would lose or fail to read: another look for each copy, and pictures in patches.
   private var varies: Bool { hasMaterial { $0.graph?.nodes.contains { $0.kind == .varied || $0.settings?["patches"] != nil } == true } }
   /// Whether the scene holds what an app from before version 14 would lose or fail to read: more than eight lamps, what these are and do besides shining on everything, and who sees an object.
@@ -616,7 +623,7 @@ public struct RenderScene: Equatable, Sendable {
     try validate()
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: varies ? 15 : hasLamps ? 14 : !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
+    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: isPhotographed ? 16 : varies ? 15 : hasLamps ? 14 : !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
     let encoder = JSONEncoder()
     // Older apps look for the pixels in each material.
     if file.version >= 5 { encoder.userInfo[SceneImages.key] = SceneImages() }
@@ -633,6 +640,7 @@ public struct RenderScene: Equatable, Sendable {
     try world?.made?.validate()
     if let backdrop = world?.backdrop, !backdrop.isValid { throw FileError(message: "Invalid backdrop.") }
     if let problem = world?.mist?.problem { throw FileError(message: "Invalid mist: \(problem)") }
+    if let problem = world?.photo?.problem { throw FileError(message: "Invalid photograph: \(problem)") }
     guard lights.count <= Self.maxLights else {
       throw FileError(message: "A scene holds at most \(Self.maxLights) lights.")
     }
@@ -657,7 +665,7 @@ public struct RenderScene: Equatable, Sendable {
     var definitions = [UUID: AssemblyDefinition]()
     var meshes = [UUID: SceneMesh]()
     var images = [UUID: SceneImage]()
-    if let image = world?.image { images[image.id] = image }
+    for case let image? in [world?.image, world?.photo?.image] { images[image.id] = image }
     for case let image? in lights.map(\.picture) {
       if let known = images.updateValue(image, forKey: image.id), known != image || known.pixels != image.pixels || known.file != image.file { throw FileError(message: "Conflicting pixels for a shared image.") }
     }
