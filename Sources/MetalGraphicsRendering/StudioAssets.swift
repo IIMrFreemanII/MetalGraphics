@@ -73,6 +73,10 @@ public struct SceneMesh: Codable, Equatable, Sendable {
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: Keys.self)
+    if let shapes = decoder.userInfo[SceneShapes.key] as? SceneShapes {
+      self = shapes.mesh(try c.decode(UUID.self, forKey: .id))
+      return
+    }
     id = try c.decode(UUID.self, forKey: .id)
     copies = try c.decodeIfPresent(PointCloud.self, forKey: .copies)
     inner = try c.decodeIfPresent(Data.self, forKey: .inner).map(Array.init) ?? []
@@ -98,6 +102,7 @@ public struct SceneMesh: Codable, Equatable, Sendable {
   public func encode(to encoder: any Encoder) throws {
     var c = encoder.container(keyedBy: Keys.self)
     try c.encode(id, forKey: .id)
+    if let shapes = encoder.userInfo[SceneShapes.key] as? SceneShapes { return shapes.write(self) }
     try c.encodeIfPresent(copies, forKey: .copies)
     if !inner.isEmpty { try c.encode(Data(inner), forKey: .inner) }
     guard isPacked else {

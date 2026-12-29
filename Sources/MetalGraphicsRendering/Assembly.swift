@@ -141,6 +141,10 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
   public convenience init(id: UUID = UUID(), source: String, recipe: Assembly) throws {
     try self.init(id: id, source: source, recipe: recipe, baked: nil)
   }
+  /// The same with other meshes in place of some of its own, each under the name that it has in `meshes`: as another machine made them from this recipe.
+  public convenience init(_ old: AssemblyDefinition, with meshes: [String: SceneMesh]) throws {
+    try self.init(id: old.id, source: old.source, recipe: old.recipe, baked: old.meshes.merging(meshes) { $1 })
+  }
   /// New identity for a cached definition. Retain its immutable geometry.
   public convenience init(copying old: AssemblyDefinition, id: UUID = UUID()) throws {
     try self.init(id: id, source: old.source, recipe: old.recipe, baked: old.meshes)

@@ -39,6 +39,10 @@ public struct SceneDrawOptions: Equatable, Sendable {
   public var selection: SceneSelectionStyle? = SceneSelectionStyle()
   /// The mesh that is worked on by hand: its edges and what is picked of it.
   public var marks: SceneMarks?
+  #if canImport(Metal)
+  /// Shown in place of what the renderer would draw, under the outline. Not for the inspection shadings, and no marks are drawn over it, as it has no depth.
+  public var picture: ScenePicture?
+  #endif
   /// Objects that are not drawn and cast no shadow or reflection. They stay in the scene, so hiding and
   /// showing them prepares no geometry again.
   public var hidden: Set<UUID> = []

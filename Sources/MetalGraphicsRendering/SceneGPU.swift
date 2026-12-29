@@ -146,6 +146,8 @@ private final class FrameSlot: @unchecked Sendable {
   private var retained: [any MTLAllocation] = []
   /// The hair the frame shows: once let go, its memory is used for other hair.
   var hair = [HairStrands]()
+  /// The picture from elsewhere that the frame shows: its memory is its owner's.
+  var picture: ScenePicture?
   var hairSets: (any MTLBuffer)?
   /// The same for smoke that the air carries.
   var airs = [AirVolume]()
@@ -177,6 +179,7 @@ private final class FrameSlot: @unchecked Sendable {
     retained.removeAll(keepingCapacity: true)
     hair.removeAll(keepingCapacity: true)
     airs.removeAll(keepingCapacity: true)
+    picture = nil
     allocator.reset()
     command.beginCommandBuffer(allocator: allocator)
     command.useResidencySet(residency)
@@ -318,6 +321,7 @@ public final class SceneGPU {
   private var selectionPipeline: (any MTLComputePipelineState)?
   private var markPass: MarkPass?
   private var outlinePipelines: (classify: any MTLComputePipelineState, outline: any MTLComputePipelineState)?
+  private var picturePipeline: (any MTLComputePipelineState)?
   private var cache: StudioResources?
 
   /// All objects touching a point or rectangle, nearest first, including occluded surfaces.
@@ -1014,7 +1018,9 @@ public final class SceneGPU {
     let hairs = options.shading == .lit && options.studio.mode == .pathTraced
       ? Array(scene.hair.lazy.filter { !bald.contains($0.id) }.prefix(HairStore.most)) : []
     let hairMoved = hairs.count != tracedHair.count || !zip(hairs, tracedHair).allSatisfy { $0.strands == $1.strands && $0.place == $1.place }
-    let active = !keys.isEmpty && (options.shading.inspection || options.studio.mode != .classic || scene.needsStudio)
+    let picture = options.shading.inspection ? nil : options.picture
+    // Under a picture from elsewhere the outline still needs the tree that rays meet.
+    let active = !keys.isEmpty && (picture != nil || options.shading.inspection || options.studio.mode != .classic || scene.needsStudio)
     if options.shading != .lit || !options.studio.denoise || options.studio.mode != .pathTraced || denoiser?.size != pixelSize {
       denoiser = nil
     }
@@ -1129,12 +1135,18 @@ public final class SceneGPU {
     }
     backend = "classic"
     fallbackReason = nil
-    try draw(scene: scene, camera: camera, selected: selected, selectedIDs: selectedIDs, hovered: hoveredIDs, options: options, top: top, color: color, slot: slot)
+    if let picture {
+      try show(picture, color: color, slot: slot)
+      // What comes after it is drawn from the beginning.
+      (sampleCount, lastSettings, backend) = (0, nil, "picture")
+    } else {
+      try draw(scene: scene, camera: camera, selected: selected, selectedIDs: selectedIDs, hovered: hoveredIDs, options: options, top: top, color: color, slot: slot)
+    }
     if let style = options.selection, let top, !options.shading.inspection {
       try drawOutline(scene: scene, camera: camera, selected: selected, primaryIDs: primaryIDs, selectedIDs: selectedIDs,
                       hovered: hoveredIDs, style: style, top: top, color: color, slot: slot)
     }
-    if let marks = options.marks, let depth = slot.depth {
+    if picture == nil, let marks = options.marks, let depth = slot.depth {
       if markPass == nil { markPass = try MarkPass(device, defaultLibrary) }
       try markPass!.draw(marks, camera: camera, color: color, depth: depth, command: slot.command, table: slot.table) { slot.use($0) }
     }
@@ -1143,9 +1155,9 @@ public final class SceneGPU {
     slot.command.endCommandBuffer()
     let commit = MTL4CommitOptions()
     let timing = self.timing
-    commit.addFeedbackHandler { [slot, pipeline, depthState, studio, richStudio, reliefPipelines, denoiser, markPass, skylightPipelines] feedback in
+    commit.addFeedbackHandler { [slot, pipeline, depthState, studio, richStudio, reliefPipelines, denoiser, markPass, skylightPipelines, picturePipeline] feedback in
       // Metal 4 command buffers do not retain referenced objects.
-      withExtendedLifetime((pipeline, depthState, studio, richStudio, reliefPipelines, denoiser, markPass, skylightPipelines)) {}
+      withExtendedLifetime((pipeline, depthState, studio, richStudio, reliefPipelines, denoiser, markPass, skylightPipelines, picturePipeline)) {}
       let elapsed = (feedback.gpuEndTime - feedback.gpuStartTime) * 1000
       #if MG_PROFILER
       if Profiler.isRecording {
@@ -1445,6 +1457,29 @@ public final class SceneGPU {
     return result
   }
 
+  private func computePipeline(_ name: String, _ compiler: any MTL4Compiler) throws -> any MTLComputePipelineState {
+    let function = MTL4LibraryFunctionDescriptor()
+    function.library = defaultLibrary
+    function.name = name
+    let descriptor = MTL4ComputePipelineDescriptor()
+    descriptor.computeFunctionDescriptor = function
+    return try compiler.makeComputePipelineState(descriptor: descriptor)
+  }
+
+  /// Fills `color` with a picture from elsewhere, stretched to its size.
+  private func show(_ picture: ScenePicture, color: any MTLTexture, slot: FrameSlot) throws {
+    if picturePipeline == nil { picturePipeline = try computePipeline("scenePicture", device.makeCompiler(descriptor: MTL4CompilerDescriptor())) }
+    slot.picture = picture
+    slot.use(picture.texture)
+    slot.table.setTexture(color.gpuResourceID, index: 0)
+    slot.table.setTexture(picture.texture.gpuResourceID, index: 1)
+    guard let encoder = slot.command.makeComputeCommandEncoder() else { throw RenderFailure("Metal could not encode the picture.") }
+    encoder.setArgumentTable(slot.table)
+    encoder.setComputePipelineState(picturePipeline!)
+    encoder.dispatchThreads(threadsPerGrid: MTLSize(width: color.width, height: color.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
+    encoder.endEncoding()
+  }
+
   /// The selection outline over `color`: a pass that classifies each pixel by the outlined object
   /// its ray meets, through anything in front of it, and a pass that draws the line outside each
   /// class's silhouette. Nothing is encoded when no object is selected or hovered.
@@ -1469,15 +1504,7 @@ public final class SceneGPU {
     guard outlined else { return }
     if outlinePipelines == nil {
       let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
-      func make(_ name: String) throws -> any MTLComputePipelineState {
-        let function = MTL4LibraryFunctionDescriptor()
-        function.library = defaultLibrary
-        function.name = name
-        let descriptor = MTL4ComputePipelineDescriptor()
-        descriptor.computeFunctionDescriptor = function
-        return try compiler.makeComputePipelineState(descriptor: descriptor)
-      }
-      outlinePipelines = (try make("selectionClassify"), try make("selectionOutline"))
+      outlinePipelines = (try computePipeline("selectionClassify", compiler), try computePipeline("selectionOutline", compiler))
     }
     let pipelines = outlinePipelines!
     if slot.outlineMask?.width != color.width || slot.outlineMask?.height != color.height {
@@ -1494,6 +1521,8 @@ public final class SceneGPU {
       inverseVP: camera.sightlines(aspect: aspect), camera: SIMD4(camera.position, 1), primary: style.primary, others: style.others, hover: style.hover,
       widths: [style.width, style.hoverWidth, style.hiddenOpacity, 0], counts: [UInt32(count), 0, 0, 0]), as: OutlineUniforms.self)
     for allocation in [classes, uniforms] as [any MTLAllocation] { slot.use(allocation) }
+    // Under a picture from elsewhere nothing else has asked for them.
+    if let placements = cache?.placements { slot.use(placements) }
     slot.use(mask)
     slot.use(top)
     slot.table.setAddress(uniforms.gpuAddress, index: 13)
