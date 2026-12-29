@@ -52,6 +52,10 @@ public struct StudioPhoto: Equatable, Sendable {
   public var fringes: Float = 0
   /// The grain of film of this speed (ISO), from 100 to 409,600. Nil is none.
   public var grain: Float?
+  /// The absolute path of a `.cube` table of colours, applied last to what a display shows. Nil is none.
+  public var table: String?
+  /// How much of what the table does is done, from 0 to 1.
+  public var tableStrength: Float = 1
   public init() {}
 
   /// What makes a picture look like a photo, together with the tone `agx`.
@@ -77,6 +81,7 @@ public struct StudioPhoto: Equatable, Sendable {
     guard tilt.x.isFinite, tilt.y.isFinite, simd_abs(tilt).max() <= 1.56 else { return "What is sharp can be tilted by at most 89 degrees." }
     guard isIn(squeeze, 1...4) else { return "A lens can be 1 to 4 times as high as wide." }
     guard isIn(readout, 0...0.25), isIn(vignette, 0...4), isIn(fringes, 0...0.02), isIn(grain, 100...409_600) else { return "The flaws of its lens and film are out of range." }
+    guard isIn(tableStrength, 0...1) else { return "The strength of its table of colours must be 0...1." }
     switch focus {
     case .distance(let metres): guard metres > 0, metres <= 100_000 else { return "What is sharp must be up to 100,000 metres away." }
     case .point(let point): guard point.x.isFinite, point.y.isFinite, point.z.isFinite else { return "The point that is sharp must be somewhere." }
@@ -121,7 +126,7 @@ extension LensFocus: Codable {
 /// Only what is not as in a new one is written, so that what comes later changes no file that does not use it.
 extension StudioPhoto: Codable {
   private enum CodingKeys: String, CodingKey {
-    case fStop, focus, blades, catsEye, autoExposure, whiteBalance, glare, contrast, lens, distortion, tilt, squeeze, readout, vignette, fringes, grain
+    case fStop, focus, blades, catsEye, autoExposure, whiteBalance, glare, contrast, lens, distortion, tilt, squeeze, readout, vignette, fringes, grain, table, tableStrength
   }
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -130,6 +135,7 @@ extension StudioPhoto: Codable {
     fStop = try c.decodeIfPresent(Float.self, forKey: .fStop)
     whiteBalance = try c.decodeIfPresent(Float.self, forKey: .whiteBalance)
     grain = try c.decodeIfPresent(Float.self, forKey: .grain)
+    table = try c.decodeIfPresent(String.self, forKey: .table)
     try take(&focus, .focus)
     try take(&blades, .blades)
     try take(&catsEye, .catsEye)
@@ -143,6 +149,7 @@ extension StudioPhoto: Codable {
     try take(&readout, .readout)
     try take(&vignette, .vignette)
     try take(&fringes, .fringes)
+    try take(&tableStrength, .tableStrength)
   }
   public func encode(to encoder: any Encoder) throws {
     var c = encoder.container(keyedBy: CodingKeys.self)
@@ -164,6 +171,8 @@ extension StudioPhoto: Codable {
     try give(\.vignette, .vignette)
     try give(\.fringes, .fringes)
     try give(\.grain, .grain)
+    try give(\.table, .table)
+    try give(\.tableStrength, .tableStrength)
   }
 }
 

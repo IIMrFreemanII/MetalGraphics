@@ -175,6 +175,20 @@ import Testing
     #expect(Array(box) == [0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 32, 0, 0, 0])
   }
 
+  /// A part of a picture says where in it it lies, and its rows are counted as those of the whole.
+  @Test func aPartSaysWhereItLies() throws {
+    let (width, height) = (33, 21), layers = manyLayers(width * height), frame = PictureFile.Frame(left: 100, top: 7, width: 640, height: 360)
+    let file = PictureFile.exr(width: width, height: height, layers: layers, about: texts, in: frame), whole = PictureFile.exr(width: width, height: height, layers: layers, about: texts)
+    func box(_ name: String) throws -> [Int32] {
+      let at = try #require(file.range(of: Data("\(name)\0box2i\0".utf8))).upperBound + 4
+      return (0..<4).map { i in (0..<4).reduce(0) { $0 | Int32(file[at + 4 * i + $1]) << (8 * Int32($1)) } }
+    }
+    #expect(try box("dataWindow") == [100, 7, 132, 27] && box("displayWindow") == [0, 0, 639, 359])
+    let (read, plain) = try (PictureFile.layers(file), PictureFile.layers(whole))
+    #expect((read.width, read.height) == (width, height) && read.about == texts && read.layers.map(bits) == plain.layers.map(bits))
+    #expect(PictureFile.exr(width: width, height: height, layers: layers, in: .init(left: 0, top: 0, width: width, height: height)) == PictureFile.exr(width: width, height: height, layers: layers))
+  }
+
   #if canImport(ImageIO)
   /// What the system's own reader makes of it.
   @Test func theSystemReadsTheSame() throws {
