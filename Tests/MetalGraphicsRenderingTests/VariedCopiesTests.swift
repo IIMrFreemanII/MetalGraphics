@@ -300,7 +300,7 @@ final class VariedCopiesTests: XCTestCase {
   func testTheOtherPresetsAreWhatTheyWere() throws {
     let encoder = JSONEncoder()
     encoder.outputFormatting = .sortedKeys
-    let old = SurfacePreset.allCases.dropLast(4)
+    let old = SurfacePreset.allCases.dropLast(4).filter { ![.milk, .jade, .dirtyWater].contains($0) }
     XCTAssertEqual(old.count, 26)
     var hash: UInt64 = 0xcbf2_9ce4_8422_2325
     for preset in old {

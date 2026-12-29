@@ -86,6 +86,17 @@ It also says what is in glass (`transmissionDepth`, `dispersion`, `thin`, `rank`
 **Breaking:** `SurfacePreset` has ten new cases and `SceneImage.Role` has `opacity`, which a `switch` over them has to name. An app that compiles assemblies from their Swift
 (`Geometry.declarationsURL`) has to give the compiler `SurfaceLayers.swift` beside `MaterialRecipe.swift`.
 
+### Clouds, fog and cloudy glass
+
+`EffectGraph.cloud`, `.fog` and `.cloud(file:)` with the nodes **Cloud** and **Cloud File** are clouds without a simulation: `CloudForm` makes one of noise, and `VDBFile` reads what other programs wrote with OpenVDB. Both give
+`CloudBricks`, which `AirVolume(_:on:)` shows as smoke. `clouded()` says what such a graph comes to (`CloudRecipe`), and `isCloud` tells it from air. `docs/Effects.md` ▸ Clouds and fog.
+
+Glass and liquids can throw light about inside, as milk, wax and jade do: `SurfaceLayers.scatterDepth`, `scatterColor` and `scatterOnwards`, with the presets `milk`, `jade` and `dirtyWater` (`SurfacePreset.isLiquid`: no
+wear and no dust). Only the path tracer on NVIDIA GPUs draws it; Metal shows such things clear. `docs/Surfaces.md`. A scene that has any of these is saved with version 18.
+
+**Breaking:** `EffectNodeKind` has the new cases `cloud` and `cloudFile`, `WiredSetting.Kind` has `file` (a path that the user chooses), and `SurfacePreset` has `milk`, `jade` and `dirtyWater`, which a `switch` over them has to
+name.
+
 ### Rain, and water on fire
 
 Water puts out fires: `AirInput.water` (`AirWater`) puts the picture of a `WaterSolver` into burning air, which cools, fills with steam (`SmokeLook.with(steam:)`), and wets what glows. `EffectGraph.rain`

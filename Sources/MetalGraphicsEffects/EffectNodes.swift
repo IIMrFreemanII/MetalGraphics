@@ -11,15 +11,20 @@ public enum EffectNodeKind: String, Codable, WiredKind {
   public typealias Cargo = EffectSocketType
   public typealias Group = EffectNodeGroup
   case point, shape, burner, burning, wind, turbulence, objects, air, smokeLook, fireLook, embers, output, burst, sparks, wheels, exhaust, dust, tap, filled, water, spray, waterLook, rain
+  case cloud, cloudFile
 
   public static let whole = "An effect"
   public static let mostNodes = 64
   public static let single: Set<Self> = [.output]
-  public static let oneOf: Set<Self> = [.air, .water, .rain]
+  public static let oneOf: Set<Self> = [.air, .water, .rain, .cloud, .cloudFile]
   /// Those that an effect always keeps: it is made with them.
   public static let kept = single.union(oneOf)
-  /// Whether it does something in an effect of air, in one of water, or in one of rain.
+  /// Whether it does something in an effect of air, of water, of rain, or in one that is a cloud.
   public func fits(_ solver: Self) -> Bool {
+    let clouds: Set<Self> = [.cloud, .cloudFile]
+    if clouds.contains(self) || clouds.contains(solver) {
+      return self == solver || clouds.contains(solver) && ([.smokeLook, .output].contains(self) || self == .wind && solver == .cloud)
+    }
     if self == .rain || solver == .rain { return solver == .rain && [.wind, .output, .rain].contains(self) }
     let d = definition, cargo = Set((d.inputs + d.outputs).map(\.cargo))
     if self == .turbulence || self == .output { return self == .output || solver == .air }
@@ -209,6 +214,33 @@ public enum EffectNodeKind: String, Codable, WiredKind {
         number("soaks", "Soaks", 0...200, "mm/h", 0, "How much of it goes into the ground."),
         number("size", "Area", 1...400, "m", 24, "How wide the ground is on which puddles are worked out. Beyond it everything is evenly wet."),
         number("cell", "Cell", 0.01...1, "m", 0.06, "Smaller cells show finer edges of puddles."),
+      ])
+    case .cloud:
+      return .init("Cloud", .solvers, inputs: [.init("forces", "Forces", .force, many: true)], outputs: [.init("gas", "Gas", .gas)], settings: [
+        .init("shape", "Shape", .choice(["ball", "box"]), .text("ball"), "A ball suits a single cloud, and a box a bank of fog."),
+        vector("size", "Size", 0.01...100_000, "m", [4, 2.6, 4], main: true, "How wide, high and long it is."),
+        number("distance", "Sight", 0.001...100_000, "m", 0.2, main: true, "How far one can see in it where it is thickest."),
+        number("fill", "Filled", 0...1, "", 0.85, main: true, "How much of its shape is cloud. With little of it only shreds are left."),
+        number("billows", "Billows", 0.001...100_000, "m", 2.2, main: true, "How large its largest bulges are."),
+        .init("detail", "Detail", .whole(1...10), .number(7), "How many sizes of bulges there are, each half as large as the one before."),
+        number("rough", "Rough", 0...1, "", 0.7, "How much the small bulges stand out from the large ones."),
+        number("soft", "Soft Edges", 0...1, "", 0.1, "How slowly it gets thicker from its edges on."),
+        number("wisps", "Shreds", 0...1, "", 0, "More of it leaves thin shreds at the edges instead of round bulges."),
+        number("flat", "Flat Foot", 0...1, "", 0.6, "How much of a ball is cut off below. Heap clouds stand on a flat foot."),
+        number("settles", "Settles", 0...1, "", 0, "How much thinner it is on top. Fog lies thickest on the ground."),
+        .init("seed", "Seed", .whole(0...9999), .number(3), "Another number makes another cloud of the same kind."),
+        number("pace", "Changes", 0...600, "1/min", 0, "How often in a minute its bulges come and go. 0 leaves them as they are."),
+        number("cell", "Cell", 0.0005...1000, "m", 0.02, "Smaller cells show finer edges. A cloud that would have too many gets larger ones."),
+      ])
+    case .cloudFile:
+      return .init("Cloud File", .solvers, outputs: [.init("gas", "Gas", .gas)], settings: [
+        .init("path", "File", .file, .text(""), main: true, "A file of OpenVDB (.vdb) with a cloud or smoke in it."),
+        .init("grid", "Grid", .text, .text(""), "Which of its grids says how dense it is. Without a name it is the one called density."),
+        number("density", "Density", 0...100_000, "1/m", 1, main: true, "How fast it swallows light where the file says 1. More of it makes a thicker cloud."),
+        .init("up", "Up", .choice(VDBFile.Up.allCases.map(\.rawValue)), .text("auto"), "Which way is up in the file. By itself it is z in files of Blender and y in others."),
+        .init("stands", "On Its Place", .flag, .flag(true), "The cloud stands on its own place. Without it, it is where the file has it."),
+        number("rate", "Files a Second", 0...240, "1/s", 0, "Plays the files that are numbered on from this one. 0 shows only this one."),
+        number("start", "Starts", 0...36_000, "s", 0, "When the row of files begins."),
       ])
     case .output:
       return .init("Output", .look, inputs: [.init("looks", "Looks", .look, many: true)])

@@ -30,6 +30,12 @@ public struct SurfaceLayers: Codable, Hashable, Sendable {
   public var thin: Float?
   /// Which of two counts where they overlap, 0...100: the higher one, and of two that are the same the one into which light comes last.
   public var rank: Float?
+  /// How far light gets in glass or a liquid, on average, before it is thrown aside, in metres: a third of a millimetre in milk, a few in wax and jade, a hand in dirty water. With 0 it goes straight on.
+  public var scatterDepth: Float?
+  /// Which colours are thrown aside more than others (display sRGB), white for all alike. Thin milk and opal throw blue more: they look blue themselves, and light through them is orange.
+  public var scatterColor: SIMD3<Float>?
+  /// How much of that light still goes on about as it came, -0.95...0.95: the cosine on average. With 0 it goes to all sides alike.
+  public var scatterOnwards: Float?
   /// How much of the surface is there, 0...1: a net, a leaf, a label. Below `opacityCut` nothing is, and above it everything; with 0 it can be there in part, as gauze is.
   public var opacity, opacityCut: Float?
 
@@ -50,7 +56,10 @@ public struct SurfaceLayers: Codable, Hashable, Sendable {
   }
   /// In the order in which the path tracer knows them, after those of `MaterialCompiler`.
   public static let sockets: [Socket] = {
-    let whole: [(String, Float, ClosedRange<Float>)] = [("transmissionDepth", 0, 0...100), ("dispersion", 0, 0...1), ("thin", 0, 0...1), ("rank", 0, 0...100), ("opacityCut", 0, 0...1)]
+    let whole: [(String, Float, ClosedRange<Float>)] = [
+      ("transmissionDepth", 0, 0...100), ("dispersion", 0, 0...1), ("thin", 0, 0...1), ("rank", 0, 0...100), ("opacityCut", 0, 0...1), ("scatterDepth", 0, 0...100), ("scatterColor", 1, 0...1),
+      ("scatterOnwards", 0, -0.95...0.95),
+    ]
     let numbers: [(String, Float, ClosedRange<Float>)?] = [
       ("diffuseRoughness", 0, 0...1), nil, ("haze", 0, 0...1), ("hazeRoughness", 0.5, 0...1), nil, ("coatIor", 1.5, 1...3), ("coatDarkening", 0, 0...1), ("film", 0, 0...1),
       ("filmThickness", 500, 0...3000), ("filmIor", 1.4, 1...3), ("flakes", 0, 0...1), ("flakeSize", 0.0002, 0.000005...0.02), ("flakeRoughness", 0.3, 0...1), nil,
@@ -60,7 +69,7 @@ public struct SurfaceLayers: Codable, Hashable, Sendable {
       number.map { Socket(name: $0.0, value: SIMD3(repeating: $0.1), range: $0.2, isColor: false, takesNodes: true, number: 16 + i) }
         ?? Socket(name: colors[i]!.0, value: colors[i]!.1, range: 0...1, isColor: true, takesNodes: true, number: 16 + i)
     } + [Socket(name: "opacity", value: .one, range: 0...1, isColor: false, takesNodes: true, number: 30)]
-      + whole.enumerated().map { Socket(name: $1.0, value: SIMD3(repeating: $1.1), range: $1.2, isColor: false, takesNodes: false, number: 31 + $0) }
+      + whole.enumerated().map { Socket(name: $1.0, value: SIMD3(repeating: $1.1), range: $1.2, isColor: $1.0 == "scatterColor", takesNodes: false, number: 31 + $0) }
   }()
   static let named = Dictionary(uniqueKeysWithValues: sockets.map { ($0.name, $0) })
   public static func socket(_ name: String) -> Socket? { named[name] }
@@ -90,6 +99,9 @@ public struct SurfaceLayers: Codable, Hashable, Sendable {
       case "rank": same(rank)
       case "opacity": same(opacity)
       case "opacityCut": same(opacityCut)
+      case "scatterDepth": same(scatterDepth)
+      case "scatterColor": scatterColor
+      case "scatterOnwards": same(scatterOnwards)
       default: nil
       }
     }
@@ -115,6 +127,9 @@ public struct SurfaceLayers: Codable, Hashable, Sendable {
       case "rank": rank = newValue?.x
       case "opacity": opacity = newValue?.x
       case "opacityCut": opacityCut = newValue?.x
+      case "scatterDepth": scatterDepth = newValue?.x
+      case "scatterColor": scatterColor = newValue
+      case "scatterOnwards": scatterOnwards = newValue?.x
       default: break
       }
     }

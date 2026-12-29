@@ -59,6 +59,31 @@ that there is one.
 Water in a glass: let its outline lie exactly on the inside of the glass, or reach a little into it, and give the glass the higher `rank` if it reaches in. A gap between them would be a layer of
 air, which shines like silver. Light remembers four things that it is in at once. An object made of closed shells that overlap counts once.
 
+### Milk, wax, jade and dirty water
+
+In these light goes only so far before it is thrown aside, and leaves them somewhere else than where it came in. `isCloudy` says that a material is such glass or such a liquid. It has to be closed, as a sheet (`thin`) has no
+inside. The rest stays as in clear glass: `ior`, `roughness`, and `baseColor` with `transmissionDepth`, which say only what is lost on the way, not what is thrown aside.
+
+| Name | What it does | Range | Default |
+|---|---|---|---|
+| `scatterDepth` | How far light gets in there on average before it is thrown aside, in metres. With 0 it goes straight on | 0...100 | 0 |
+| `scatterColor` | Which colours are thrown aside more than others, white for all alike. Thin milk throws blue more: it looks blue, and light through it is orange | colour | white |
+| `scatterOnwards` | How much of that light still goes on about as it came: the cosine on average. With 0 it goes to all sides alike | -0.95...0.95 | 0 |
+
+A metre throws aside `scatterColor` (in linear light) / `scatterDepth`, and takes -ln(`baseColor`) / `transmissionDepth`. Measured numbers, both for a millimetre of red, green and blue light:
+
+| | Thrown aside | Taken | `ior` |
+|---|---|---|---|
+| Whole milk | 2.55, 3.21, 3.77 | 0.0011, 0.0024, 0.014 | 1.3 to 1.35 |
+| Skimmed milk | 0.70, 1.22, 1.90 | 0.0014, 0.0025, 0.0142 | 1.3 to 1.35 |
+| Marble | 2.19, 2.62, 3.00 | 0.0021, 0.0041, 0.0071 | 1.5 |
+
+They are those of Jensen and others (2001), who measured them as if light went to all sides alike: use them with a `scatterOnwards` of 0. With g there instead, a thing looks about the same when it throws aside 1 / (1 - g) times
+as much, and takes longer to draw. OpenPBR says the same with other words, `transmission_scatter` for so much as is thrown aside along `transmission_depth`, and `transmission_scatter_anisotropy`.
+
+Three presets use it: `milk` with a slider **Cream** that makes it yellow, `jade` with **Polish**, and `dirtyWater` with **Mud**. The two liquids have no wear and no dust. `wax` stays the quicker kind with a soft skin
+(`subsurface`), which needs no closed shape and shows nothing behind it.
+
 ## Holes
 
 | Name | What it does | Range | Default | In OpenPBR |
@@ -95,7 +120,7 @@ its file, and its copies are called by their order. When the material of what is
 
 ## Files and programs
 
-A scene with a material that has `layers`, an `opacityMap`, or a graph that feeds one, is saved with version 12. Other scenes are saved as before.
+A scene with a material that has `layers`, an `opacityMap`, or a graph that feeds one, is saved with version 12, and one with glass that throws light aside with version 18. Other scenes are saved as before.
 
 A material's program ends with five rows for its layers, colours in linear light there, and the flag 16 of its first row says so. `SceneMaterial.program()` writes them.
 An `opacity` that nodes feed is a part of its own after them: a row that says how many constants and steps it has, and the flag 32. What is in glass and an even opacity need no program.
@@ -105,7 +130,7 @@ A `varied` node is step 24 with its seed in `data.x`, and a picture in patches h
 ## Presets
 
 Of `SurfacePreset`, these have layers: `skin`, `carPaint`, `candyPaint`, `chameleon`, `varnishedWood`, `oilFilm`, `anodized`, `clay`, `lacquer`, `pebbles` and `bricks`. Without them each still has its colour
-and shine. `velvet` and `smudgedGlass` came with the same set and have none. Where a preset wears, flakes come off with the varnish.
+and shine. `velvet` and `smudgedGlass` came with the same set and have none, nor have `milk`, `jade` and `dirtyWater`, which are cloudy inside. Where a preset wears, flakes come off with the varnish.
 
 What is polished gets smudges from `SurfaceWriter.smudged(clean, most, much:)`: a roughness of `clean`, and up to `most` more in patches and wiped streaks, as much as the node `much`
 says. Car paint, candy paint, chameleon paint, varnished wood and piano lacquer have them in their varnish, smudged glass in the glass itself.

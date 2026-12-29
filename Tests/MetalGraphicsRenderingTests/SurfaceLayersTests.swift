@@ -1,3 +1,4 @@
+import MetalGraphicsEffects
 import XCTest
 import simd
 @testable import MetalGraphicsRendering
@@ -13,9 +14,10 @@ final class SurfaceLayersTests: XCTestCase {
   }
 
   func testEverySocketHasItsNumberAndItsName() throws {
-    XCTAssertEqual(SurfaceLayers.sockets.map(\.number), Array(16..<36))
-    XCTAssertEqual(Set(SurfaceLayers.sockets.map(\.name)).count, 20)
-    XCTAssertEqual(SurfaceLayers.sockets.filter { !$0.takesNodes }.map(\.name), ["transmissionDepth", "dispersion", "thin", "rank", "opacityCut"])
+    XCTAssertEqual(SurfaceLayers.sockets.map(\.number), Array(16..<39))
+    XCTAssertEqual(Set(SurfaceLayers.sockets.map(\.name)).count, 23)
+    XCTAssertEqual(SurfaceLayers.sockets.filter { !$0.takesNodes }.map(\.name), ["transmissionDepth", "dispersion", "thin", "rank", "opacityCut", "scatterDepth", "scatterColor", "scatterOnwards"])
+    XCTAssertEqual(SurfaceLayers.sockets.filter(\.isColor).map(\.name), ["edgeColor", "coatColor", "flakeColor", "scatterColor"])
     XCTAssertTrue(Set(MaterialGraph.Node.Kind.surfaceSockets).isDisjoint(with: MaterialGraph.Node.Kind.layerSockets))
     for socket in SurfaceLayers.sockets {
       var layers = SurfaceLayers()
@@ -130,6 +132,45 @@ final class FilledAndHoledTests: XCTestCase {
     XCTAssertTrue(glass.fillsGlass)
   }
 
+  func testGlassThatThrowsLightAboutIsCloudy() throws {
+    var milk = try material { $0.scatterDepth = 0.0003 }
+    XCTAssertFalse(milk.isCloudy, "nothing goes into it")
+    milk.transmission = 1
+    XCTAssertTrue(milk.isCloudy)
+    XCTAssertFalse(milk.fillsGlass)
+    XCTAssertFalse(milk.hasLayers)
+    XCTAssertNil(try milk.program())
+    milk.layers?.thin = 1
+    XCTAssertFalse(milk.isCloudy, "a sheet has no inside")
+    milk.layers?.thin = nil
+    milk.layers?.scatterColor = .zero
+    XCTAssertFalse(milk.isCloudy)
+  }
+
+  func testCloudyGlassAndCloudsHaveAFileVersionOfTheirOwn() throws {
+    var glass = SceneObject(shape: .sphere, name: "Glass"), cloud = SceneObject(shape: .sphere, name: "Cloud")
+    glass.material = try material { $0.transmissionDepth = 0.01 }
+    let file = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    func version(_ objects: [SceneObject]) throws -> Int {
+      let scene = RenderScene(objects: objects, lights: [])
+      try scene.save(to: file)
+      XCTAssertEqual(try RenderScene.load(from: file).objects, objects)
+      struct Header: Decodable { let version: Int }
+      return try JSONDecoder().decode(Header.self, from: Data(contentsOf: file)).version
+    }
+    XCTAssertEqual(try version([glass]), 12)
+    glass.material.layers?.scatterDepth = 0.0003
+    glass.material.layers?.scatterColor = [0.5, 0.7, 1]
+    XCTAssertEqual(try version([glass]), 18)
+    cloud.effect = .smoke
+    XCTAssertEqual(try version([cloud]), 6)
+    for graph in [EffectGraph.cloud, .fog, .cloud(file: "/a.vdb")] {
+      cloud.effect = graph
+      XCTAssertEqual(try version([cloud]), 18)
+    }
+  }
+
   func testAnEvenOpacityNeedsNoProgram() throws {
     XCTAssertFalse(try material().hasHoles)
     let gauze = try material { $0.opacity = 0.4 }
@@ -224,10 +265,33 @@ final class LayeredPresetTests: XCTestCase {
         let material = try SceneMaterial(preset.finish(wear: wear, dust: wear))
         XCTAssertTrue(material.isValid, preset.rawValue)
         XCTAssertEqual(material.hasLayers, Self.layered.contains(preset), preset.rawValue)
+        // Liquids are the same all over, and need none.
+        guard !preset.isLiquid else {
+          XCTAssertNil(try material.program(), preset.rawValue)
+          continue
+        }
         let program = try XCTUnwrap(material.program(), preset.rawValue)
         XCTAssertEqual(program.steps[0].code.y & 16 != 0, material.hasLayers, preset.rawValue)
         XCTAssertFalse(try XCTUnwrap(SurfaceKey(material)).program().steps.contains { $0.code.x == 18 && $0.code.w > 15 }, preset.rawValue)
       }
+    }
+  }
+
+  func testMilkJadeAndDirtyWaterAreCloudy() throws {
+    XCTAssertEqual(try SurfacePreset.allCases.filter { try SceneMaterial($0.finish()).isCloudy }, [.milk, .jade, .dirtyWater])
+    func color(_ preset: SurfacePreset, _ amount: Float?, dust: Float = 0.1) throws -> SIMD3<Float> { try SceneMaterial(preset.finish(wear: dust, dust: dust, amount: amount)).baseColor }
+    // Cream takes blue, and without any of it nothing is taken.
+    XCTAssertEqual(try color(.milk, 0), .one)
+    XCTAssertEqual(simd_distance(try color(.milk, nil), [0.995, 0.99, 0.94]), 0, accuracy: 1e-5)
+    // What lies on jade does not get into it.
+    XCTAssertEqual(try color(.jade, nil, dust: 1), SurfacePreset.jade.color)
+    // The numbers of whole milk: how much a metre throws aside of red, green and blue, and how much it takes.
+    let layers = try XCTUnwrap(SurfacePreset.milk.finish().layers), far = try XCTUnwrap(layers.scatterDepth), tint = try XCTUnwrap(layers.scatterColor)
+    func light(_ v: Float) -> Float { pow((v + 0.055) / 1.055, 2.4) }
+    let numbers: [(aside: Float, taken: Float)] = [(2550, 1.1), (3210, 2.4), (3770, 14)]
+    for (i, (aside, taken)) in numbers.enumerated() {
+      XCTAssertEqual(light(tint[i]) / far, aside, accuracy: aside * 0.02)
+      XCTAssertEqual(-log(light(try color(.milk, nil)[i])) / (layers.transmissionDepth ?? 0), taken, accuracy: taken * 0.1)
     }
   }
 

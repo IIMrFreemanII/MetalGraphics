@@ -350,6 +350,8 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
   case denim, wool, skin, wax
   /// With `SurfaceLayers`, which only the path tracer on NVIDIA GPUs draws; without them each still has its colour and shine. Then smudges on what is polished.
   case carPaint, candyPaint, chameleon, varnishedWood, oilFilm, anodized, velvet, clay, lacquer, smudgedGlass
+  /// Glass and liquids that throw light about inside. What does not draw that shows them clear.
+  case milk, jade, dirtyWater
   /// Another look on each copy (`varied`), which only the path tracer on NVIDIA GPUs draws.
   case pebbles, autumnLeaves, bricks, planks
 
@@ -381,6 +383,9 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .clay: "Clay"
     case .lacquer: "Piano Lacquer"
     case .smudgedGlass: "Smudged Glass"
+    case .milk: "Milk"
+    case .jade: "Jade"
+    case .dirtyWater: "Dirty Water"
     case .pebbles: "Pebbles"
     case .autumnLeaves: "Autumn Leaves"
     case .bricks: "Bricks"
@@ -415,6 +420,9 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .velvet: ("Nap", 0.8)
     case .clay: ("Powder", 1)
     case .lacquer, .smudgedGlass: ("Smudges", 0.4)
+    case .milk: ("Cream", 0.5)
+    case .jade: ("Polish", 0.8)
+    case .dirtyWater: ("Mud", 0.6)
     case .pebbles: ("Wet", 0)
     case .autumnLeaves: ("Season", 0.5)
     case .bricks: ("Pits", 0.5)
@@ -437,6 +445,9 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .velvet: 400
     case .clay: 1800
     case .smudgedGlass: 2500
+    case .milk: 1030
+    case .jade: 3000
+    case .dirtyWater: 1010
     case .pebbles: 2600
     case .autumnLeaves: 400
     case .bricks: 1900
@@ -472,12 +483,19 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
     case .clay: [0.76, 0.47, 0.35]
     case .lacquer: [0.05, 0.05, 0.055]
     case .smudgedGlass: [0.95, 0.98, 0.98]
+    // Of light that has gone so far as `transmissionDepth` in there.
+    case .milk: [0.99, 0.98, 0.88]
+    case .jade: [0.74, 0.94, 0.8]
+    case .dirtyWater: [0.72, 0.6, 0.36]
     case .pebbles: [0.55, 0.52, 0.47]
     case .autumnLeaves: [0.8, 0.5, 0.14]
     case .bricks: [0.58, 0.36, 0.28]
     case .planks: [0.58, 0.45, 0.33]
     }
   }
+
+  /// Whether it is poured: nothing rubs off, and no dust lies on it, so it has neither slider.
+  public var isLiquid: Bool { self == .milk || self == .dirtyWater }
 
   public func finish(
     color: SIMD3<Float>? = nil, wear: Float = 0.2, dust: Float = 0.1, amount: Float? = nil,
@@ -782,6 +800,40 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
       out.transmission = 1
       out.transmissionRoughness = 0.02
       out.ior = 1.5
+    case .milk:
+      // Droplets of fat throw light aside, blue more than red, and hardly any of it is lost. Cream makes it yellow. The numbers are those of whole milk (Jensen and others, 2001).
+      look["baseColor"] = g.mixed(g.color(.one), paint, own)
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.number(0.04)
+      look["transmission"] = g.number(1)
+      out.transmission = 1
+      out.ior = 1.35
+      out.layers = SurfaceLayers()
+      out.layers?.transmissionDepth = 0.01
+      out.layers?.scatterDepth = 0.000265
+      out.layers?.scatterColor = [0.84, 0.93, 1]
+    case .jade:
+      look["baseColor"] = paint
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.mixed(g.number(0.5), g.number(0.05), own)
+      look["transmission"] = g.number(1)
+      out.transmission = 1
+      out.ior = 1.61
+      out.layers = SurfaceLayers()
+      out.layers?.transmissionDepth = 0.01
+      out.layers?.scatterDepth = 0.0015
+    case .dirtyWater:
+      // Mud throws light on about as it came, so what lies behind is veiled before it is gone.
+      look["baseColor"] = g.mixed(g.color(.one), paint, own)
+      look["metallic"] = g.number(0)
+      look["roughness"] = g.number(0.04)
+      look["transmission"] = g.number(1)
+      out.transmission = 1
+      out.ior = 1.33
+      out.layers = SurfaceLayers()
+      out.layers?.transmissionDepth = 0.1
+      out.layers?.scatterDepth = 0.04
+      out.layers?.scatterOnwards = 0.7
     case .pebbles:
       // Each stone has a colour of its own, and some have speckles or a vein. Water makes them dark and shiny.
       let which = g.varied(), at = g.moved(which)
@@ -870,7 +922,7 @@ public enum SurfacePreset: String, Codable, CaseIterable, Sendable {
       look["height"] = g.times(g.times(g.plus(g.times(pores, g.number(-0.5)), g.times(rings, g.number(0.25))), own), g.number(0.0003))
       bare = (simd_min(tint * 1.15 + 0.06, .one), 0.75, 0)
     }
-    g.age(&look, worn: worn, dusty: dusty, bare: bare, at: place)
+    if !isLiquid { g.age(&look, worn: worn, dusty: dusty, bare: bare, at: place) }
     out.graph = g.graph(look)
     return out
   }
