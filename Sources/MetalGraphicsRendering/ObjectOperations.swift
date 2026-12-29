@@ -1,6 +1,7 @@
 import Foundation
 import MetalGraphicsGeometry
 import MetalGraphicsNodes
+import Synchronization
 import simd
 
 /// What is done to an object's mesh, step by step, and what it starts from. The object's `mesh` is what comes out.
@@ -91,6 +92,14 @@ extension SceneObject {
     return nil
   }
 
+  /// Why Scatter and Copy cannot copy this object, in a sentence, or nil when they can: a whole assembly can be copied, though it has no mesh to work on.
+  public var refusesCopies: String? {
+    guard assembly != nil else { return refusesOperations }
+    var asked = self
+    asked.assembly = nil
+    return asked.refusesOperations
+  }
+
   /// Gives the object operations, or takes them away: then its mesh is what it was before them.
   public mutating func setOperations(_ graph: GeometryGraph?) throws {
     guard let graph else {
@@ -179,27 +188,39 @@ extension SceneObject {
       let other = try self.model(name, objects, path), turn = other.transform.turn
       var stand = other.transform
       stand.position = .zero
-      return CopyModel(key: "\(other.standing(objects, path + [other.id])) \(stand)", turn: turn) {
-        try other.whole(cook, objects, path + [other.id], goOn).placed(by: stand.matrix)
-      }
+      let key = "\(other.standing(objects, path + [other.id])) \(stand)"
+      return CopyModel(key: key, turn: turn, extent: {
+        if let instance = other.assembly { return try AssemblyExtents.shared.extent(key, of: instance, root: other) }
+        let made = try other.whole(cook, objects, path + [other.id], goOn).placed(by: stand.matrix)
+        guard !made.isEmpty else { throw GeometryFault("There is nothing to copy: the object has no faces.") }
+        let box = made.bounds
+        return CopyExtent(low: box.min, high: box.max, things: other.things(among: objects))
+      })
     }, frame: GeometryFrame(scale: transform.scale, turn: transform.turn), start: startGeometry)
   }
 
-  private func other(_ name: String, _ objects: [SceneObject], _ path: [UUID]) throws -> SceneObject {
+  /// How many things one copy of this object shows: itself, and all that stands on it.
+  private func things(among objects: [SceneObject], _ path: Set<UUID> = []) -> Int {
+    guard !copies.isEmpty else { return 1 }
+    var path = path
+    path.insert(id)
+    return copies.reduce(1) { sum, set in
+      guard !path.contains(set.of), let of = objects.first(where: { $0.id == set.of }), !of.isStandIn else { return sum }
+      return sum + set.places.count * of.things(among: objects, path)
+    }
+  }
+
+  private func other(_ name: String, _ objects: [SceneObject], _ path: [UUID], copied: Bool = false) throws -> SceneObject {
     guard let other = objects.first(where: { $0.id.uuidString == name }) else { throw GeometryFault("The other object is gone. Choose another one.") }
     if other.id == id { throw GeometryFault("\(self.name) cannot use itself.") }
     if path.contains(other.id) { throw GeometryFault("\(other.name) needs \(self.name) already, so \(self.name) cannot use it.") }
-    if let refusal = other.refusesOperations { throw GeometryFault(refusal) }
+    if let refusal = copied ? other.refusesCopies : other.refusesOperations { throw GeometryFault(refusal) }
     return other
   }
 
-  /// The same for one that is copied.
+  /// The same for one that is copied: it may be an assembly, and may have copies on it.
   private func model(_ name: String, _ objects: [SceneObject], _ path: [UUID]) throws -> SceneObject {
-    let other = try other(name, objects, path)
-    if other.operations?.graph.nodes.contains(where: { $0.kind.copies && !$0.isOff }) == true {
-      throw GeometryFault("\(other.name) has copies on it already. Bake it first.")
-    }
-    return other
+    try other(name, objects, path, copied: true)
   }
 
   /// Where the other object is, seen from this one.
@@ -232,7 +253,21 @@ extension SceneObject {
 
   /// Says which shape this is, with all that it is made of: another word for every other shape.
   private func standing(_ objects: [SceneObject], _ path: [UUID]) -> String {
-    ((operations?.curve ?? mesh?.id)?.uuidString ?? shape.rawValue) + (links(objects, path).map { "(\($0))" } ?? "")
+    if let assembly {
+      // Asked after every change of the scene, so only what says which assembly it is and how it stands at the start: not what comes of it.
+      let overrides = assembly.overrides.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+      let attached = assembly.attachments.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.mesh.id) \($0.value.transform)" }
+      let keys = assembly.keys ?? [:], keyed = keys.isEmpty ? [] : assembly.definition.controls.filter { keys[$0.id] != nil }.map { "\($0.id)=\(assembly.given($0, at: 0))" }
+      let reached = assembly.take?.last { $0.tick <= 0 }?.value.map { "\($0)" } ?? ""
+      return "\(assembly.definition.revision) \(overrides) \(attached) \(keyed) \(reached)"
+    }
+    return ((operations?.curve ?? mesh?.id)?.uuidString ?? shape.rawValue) + (links(objects, path).map { "(\($0))" } ?? "")
+  }
+
+  /// Whether something on it looks another way on each copy.
+  private var isVaried: Bool {
+    guard let assembly else { return material.isVaried }
+    return assembly.definition.materials.contains { (assembly.materials?[$0.key] ?? $0.value).isVaried }
   }
 
   private func links(_ objects: [SceneObject], _ path: [UUID]) -> String? {
@@ -242,7 +277,7 @@ extension SceneObject {
         if kind.copies {
           let other = try model(name, objects, path)
           // One that looks another way on each copy asks what they are called, which a file may not have said.
-          return "\(other.standing(objects, path + [other.id])) \(other.transform.scale) \(other.transform.rotation) on \(transform.scale) \(transform.rotation)" + (other.material.isVaried ? " by name" : "")
+          return "\(other.standing(objects, path + [other.id])) \(other.transform.scale) \(other.transform.rotation) on \(transform.scale) \(transform.rotation)" + (other.isVaried ? " by name" : "")
         }
         let other = try other(name, objects, path)
         return "\(other.standing(objects, path + [other.id])) \(try placement(of: other))"
@@ -311,6 +346,10 @@ extension RenderScene {
         if let id = UUID(uuidString: name), id != object.id { all.insert(id) }
       }
     }
+    // An assembly that is used up takes its parts with it.
+    if !all.isEmpty {
+      for object in objects where object.body.map({ all.contains($0.root) }) == true { all.insert(object.id) }
+    }
     return all
   }
 }
@@ -362,5 +401,47 @@ extension PolyMesh {
       case .face: columns[name] = PolyColumn(.face, .number, (0..<faceCount).map { channel.values[Int(old.faceOf[from[face($0).lowerBound]])] })
       }
     }
+  }
+}
+
+/// The boxes around whole assemblies that are copied, the last ones kept by the word for each.
+private final class AssemblyExtents: Sendable {
+  static let shared = AssemblyExtents()
+  private let store = Mutex([(key: String, extent: CopyExtent)]())
+
+  func extent(_ key: String, of instance: AssemblyInstance, root: SceneObject) throws -> CopyExtent {
+    let known = store.withLock { store -> CopyExtent? in
+      guard let i = store.firstIndex(where: { $0.key == key }) else { return nil }
+      store.append(store.remove(at: i))
+      return store.last?.extent
+    }
+    if let known { return known }
+    let made = try Self.box(instance, root: root)
+    store.withLock { store in
+      store.append((key, made))
+      if store.count > 16 { store.removeFirst() }
+    }
+    return made
+  }
+
+  /// Around all the points, not around the turned boxes of the parts: a wheel that is turned would come out too low.
+  private static func box(_ instance: AssemblyInstance, root: SceneObject) throws -> CopyExtent {
+    var still = root
+    still.transform.position = .zero
+    let pose = try AssemblyPose(instance, root: still, still: true)
+    pose.evaluate(still.transform, tick: 0)
+    var box = (low: SIMD3<Float>(repeating: .infinity), high: SIMD3<Float>(repeating: -.infinity))
+    for var part in pose.displayedObjects {
+      let copies = part.mesh?.copies
+      try part.freezeDeformation()
+      let points: [SIMD3<Float>]
+      if let mesh = part.mesh { points = mesh.positions } else {
+        points = PrimitiveMeshes.shared.shapes[part.shape]?.vertices.map { SIMD3($0.p.x, $0.p.y, $0.p.z) } ?? []
+      }
+      let model = part.transform.matrix
+      CopyPlaces.add(points, under: copies.map { copies in (0..<copies.count).map { model * copies.matrix($0) } } ?? [model], to: &box)
+    }
+    guard box.low.x <= box.high.x else { throw GeometryFault("There is nothing to copy: the object has no faces.") }
+    return CopyExtent(low: box.low, high: box.high)
   }
 }

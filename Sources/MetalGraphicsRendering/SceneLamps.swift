@@ -151,6 +151,12 @@ extension RenderScene {
     var places = [LampPlace]()
     let mounted = lights.contains { $0.mount != nil && $0.isOn }
     let known = mounted ? Dictionary(objects.indices.map { (objects[$0].id, $0) }, uniquingKeysWith: { a, _ in a }) : [:], used = mounted ? hiddenByOperations : []
+    // What operations have put on things.
+    var sets = [CopySet]()
+    if mounted && objects.contains(where: { !$0.copies.isEmpty }) {
+      var builder = CopyBuilder(self)
+      sets = builder.sets().filter { !used.contains($0.owner.id) }
+    }
     for (number, light) in lights.enumerated() where light.isOn {
       let own = LampPlace(light: number, position: light.position, direction: light.way, left: light.left)
       guard let mount = light.mount else { places.append(own); continue }
@@ -162,13 +168,15 @@ extension RenderScene {
           for i in 0..<min(copies.count, Self.mostLamps) { places.append(own.on(model * copies.matrix(i))) }
         } else { places.append(own.on(model)) }
       }
-      if mount.part == nil {
-        // What operations of other things have put on these.
-        let scale = simd_float4x4(diagonal: SIMD4(thing.transform.scale, 1))
-        for owner in objects where !owner.copies.isEmpty && !used.contains(owner.id) {
-          let base = SceneTransform(position: owner.transform.position, rotation: owner.transform.rotation).matrix
-          for set in owner.copies where set.of == mount.object {
-            for i in 0..<min(set.places.count, Self.mostLamps) { places.append(own.on(base * set.places.matrix(i) * scale)) }
+      // And on every copy of it, at any depth.
+      for set in sets where places.count < Self.mostLamps {
+        let base = set.stand.matrix
+        for piece in set.pieces where piece.object.kin.first == mount.id {
+          for i in 0..<min(set.copies.places.count, Self.mostLamps) where places.count < Self.mostLamps {
+            CopySpace.each(base * set.copies.places.matrix(i), piece.space[...]) {
+              places.append(own.on($0))
+              return places.count < Self.mostLamps
+            }
           }
         }
       }

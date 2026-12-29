@@ -226,7 +226,17 @@ let made = scene.bakeOperations(of: hill.id)                 // each kind an obj
 - They stand upright as the object itself does, with its lowest point on the surface: **Align** leans them with the ground, **Sink** puts part of
   their height in it. The scale of the object they stand on moves them apart but does not stretch them.
 - Steps after them do not take them along, and the note says so; only UV steps may follow.
-- Something that has copies on it cannot be copied. The most is 1,000,000 copies, and 8,000,000 groups of 64 triangles in all.
+- What has copies on it is copied with them, as a tree with its leaves is, unless that would bring back the object itself.
+- A whole assembly can be copied, though it has no mesh that a step could change (`SceneObject.refusesCopies` says what cannot be; for
+  other steps it is `refusesOperations`). The copies have all its parts as they stand in a posed scene, and follow when a control or the
+  clock moves them. An app that poses assemblies itself tells in `RenderScene.roots` where each stands. A lamp on a part shines from every copy.
+- `RenderScene.copyGroups()` is for a renderer that keeps what is copied once: for each set the `objects` of one copy, and where the copies
+  are. `withCopies()` is the scene multiplied out, which Metal draws: there what bends has the shape it was made with.
+- The most is 1,000,000 copies, counted with all that stands on them. Metal takes 8,000,000 groups of 64 triangles of one set, 14,000,000
+  of all, and 2,000,000 places. Sets with relief go without it when they would not fit otherwise (`flatCopies`: then it only tilts the
+  light), and what is still too many shows as boxes (`boxedCopies`: of what, and how many).
+- `bakeOperations(of:posed:)` makes one object of each part, with all its copies, as the parts stand in `posed`.
+- A `.renderscene` file in which an assembly is copied, or something with copies on it, is version 17: older apps cannot show it.
 
 From 20,000 such groups on, `SceneRenderer` finds what shows of the scene with rays, in place of drawing triangles as small as a pixel
 (`backend` says `traced`). The picture and its depth are the same but for single pixels on edges, which `TurnedCopyTests` compares.

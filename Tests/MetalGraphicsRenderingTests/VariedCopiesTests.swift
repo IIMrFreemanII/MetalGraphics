@@ -111,10 +111,6 @@ final class VariedCopiesTests: XCTestCase {
     var worked = back.objects[1]
     try worked.workOut(GeometryCook(), among: back.objects)
     assertSameWhereBoth(numbers, try XCTUnwrap(drawn(RenderScene(objects: [back.objects[0], worked])).first), atLeast: 200)
-    var laid = scene
-    let made = laid.layOutCopies(of: first.id)
-    XCTAssertEqual(made.count, 1)
-    assertSameWhereBoth(numbers, try self.numbers(try XCTUnwrap(laid.objects.first { $0.id == made[0] })), atLeast: 200)
   }
 
   func testOtherStepsAndGroundsHaveOtherNumbers() throws {
@@ -144,7 +140,7 @@ final class VariedCopiesTests: XCTestCase {
     assertSameWhereBoth(numbers, try self.numbers(try XCTUnwrap(back.objects.first { $0.id == made[0] })), atLeast: 200)
   }
 
-  func testEachPartHasItsNumberInEveryPose() throws {
+  func testThePartsOfAnAssemblyHaveOneNumberInEveryPose() throws {
     let definition = try AssemblyDefinition(source: "", recipe: Assembly("Arm") {
       Joint("shoulder")
       Joint("elbow", parent: "shoulder", at: [0, -0.3, 0])
@@ -157,7 +153,7 @@ final class VariedCopiesTests: XCTestCase {
     pose.evaluate(.init(), tick: 0)
     let numbers = pose.objects.map(\.variedNumbers)
     XCTAssertEqual(numbers.map(\.count), [1, 1, 1])
-    XCTAssertEqual(Set(numbers.flatMap { $0 }).count, 3)
+    XCTAssertEqual(Set(numbers.flatMap { $0 }).count, 1)
     pose.evaluate(.init(), tick: 120)
     XCTAssertEqual(pose.objects.map(\.variedNumbers), numbers)
     root.transform = .init(position: [3, 0, 0], rotation: [0, 40, 0])

@@ -133,9 +133,9 @@ final class SceneLampsTests: XCTestCase {
 
   /// Where a point of the stone's mesh, and a way from it, lie on each copy of the scene laid out.
   private func laidOut(_ scene: RenderScene, corner: Int, way: SIMD3<Float>) throws -> [(position: SIMD3<Float>, direction: SIMD3<Float>)] {
-    var laid = scene
-    XCTAssertEqual(laid.layOutCopies(of: scene.objects[0].id).count, 1)
-    let made = laid.objects[1], mesh = try XCTUnwrap(made.mesh), copies = try XCTUnwrap(mesh.copies)
+    let laid = scene.withCopies().scene
+    XCTAssertEqual(laid.objects.count, 3)
+    let made = laid.objects[2], mesh = try XCTUnwrap(made.mesh), copies = try XCTUnwrap(mesh.copies)
     return (0..<copies.count).map { i in
       let m = made.transform.matrix * copies.matrix(i), p = m * SIMD4(mesh.positions[corner], 1), d = m * SIMD4(way * scene.objects[1].transform.scale, 0)
       return ([p.x, p.y, p.z], simd_normalize([d.x, d.y, d.z]))
@@ -298,6 +298,33 @@ final class SceneLampsTests: XCTestCase {
     for i in 0..<3 {
       XCTAssertEqual(linear(light.color[i]) * light.intensity, before[i], accuracy: before[i] * 0.01)
       XCTAssertEqual(light.power[i], before[i], accuracy: before[i] * 0.01)
+    }
+  }
+
+  func testALampOnAPartOfACopiedAssemblyShinesFromEveryCopy() throws {
+    var root = SceneObject(shape: .cube, transform: .init(position: [1, 2, 3], rotation: [0, 0, 90]))
+    root.assembly = try AssemblyInstance(arm())
+    let pose = try AssemblyPose(try XCTUnwrap(root.assembly), root: root)
+    pose.evaluate(root.transform, tick: 0)
+    var places = CopyPlaces()
+    places.add([4, 0, 0], simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), size: 1)
+    places.add([0, 0, 5], simd_quatf(angle: .pi / 2, axis: [0, 1, 0]), size: 2)
+    var ground = SceneObject(shape: .plane)
+    ground.copies = [ObjectCopies(of: root.id, places: places)]
+    var scene = RenderScene(objects: pose.objects + [ground], lights: [lamp(direction: [1, 0, 0], on: LampMount(root.id, part: "palm"))])
+    scene.roots = [root.id: root.transform]
+    let found = scene.lampPlaces()
+    XCTAssertEqual(found.count, 3)
+    // The parts as they are seen from the root, in the root's own directions, which the copy does not turn.
+    let local = pose.objects[0].transform
+    let back = root.transform.turn.inverse, turn = back * local.turn
+    let seen = SceneTransform(position: back.act(local.position - root.transform.position), rotation: MetalGraphicsRendering.euler(turn), scale: local.scale).matrix
+    let on = scene.lights[0].position
+    for (i, place) in found.dropFirst().enumerated() {
+      let m = places.matrix(i), at = m * seen * SIMD4(on, 1)
+      close(place.position, [at.x, at.y, at.z])
+      let way = m * SIMD4(turn.act(simd_normalize(local.scale * [1, 0, 0])), 0)
+      close(place.direction, simd_normalize([way.x, way.y, way.z]))
     }
   }
 
@@ -504,12 +531,10 @@ final class SceneLampsTests: XCTestCase {
     var scene = try scattered(hide: true)
     let slab = scene.objects[0].id, rock = scene.objects[1].id, seen = ObjectSeen(camera: false)
     scene.objects[1].seen = seen
-    var baked = scene, laid = scene
-    let made = laid.layOutCopies(of: slab)
-    XCTAssertEqual(made.count, 1)
-    XCTAssertEqual(laid.objects.filter { made.contains($0.id) }.map(\.kin), [[rock, slab]])
-    XCTAssertEqual(laid.objects.filter { made.contains($0.id) }.map(\.seen), [seen])
-    XCTAssertEqual(scene.withCopies().scene.objects.last?.seen, seen)
+    var baked = scene
+    let laid = scene.withCopies().scene.objects.dropFirst(2)
+    XCTAssertEqual(laid.map(\.kin), [[rock, slab]])
+    XCTAssertEqual(laid.map(\.seen), [seen])
     baked.bakeOperations(of: slab)
     XCTAssertEqual(baked.objects.map(\.kin), [[], [], []])
     XCTAssertEqual(baked.objects[1].seen, seen)

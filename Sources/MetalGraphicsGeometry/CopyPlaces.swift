@@ -39,6 +39,63 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
   public func turn(_ i: Int) -> simd_quatf { simd_quatf(vector: normalize(turns[i])) }
   public func matrix(_ i: Int) -> simd_float4x4 { Self.matrix(positions[i], turns[i]) }
 
+  /// A bijection that spreads numbers (the last step of MurmurHash3).
+  public static func spread(_ n: UInt32) -> UInt32 {
+    var h = n
+    h ^= h >> 16
+    h &*= 0x85eb_ca6b
+    h ^= h >> 13
+    h &*= 0xc2b2_ae35
+    h ^= h >> 16
+    return h
+  }
+
+  /// Copies of copies: every one of `inner` at every one of these. Number i * inner.count + j is `matrix(i) * inner.matrix(j)`, and is called `name(i) ^ spread(inner.name(j))`.
+  public func with(_ inner: CopyPlaces) -> CopyPlaces {
+    var called = [UInt32]()
+    if !names.isEmpty || !inner.names.isEmpty || inner.count != 1 {
+      called.reserveCapacity(count * inner.count)
+      for i in positions.indices { for j in inner.positions.indices { called.append(name(i) ^ Self.spread(inner.name(j))) } }
+    }
+    // One at zero without a turn changes nothing, not even the sign of a zero.
+    if inner.count == 1, inner.positions[0] == .zero, inner.turns[0] == SIMD4(0, 0, 0, 1) { return CopyPlaces(positions: positions, turns: turns, names: called) }
+    var at = [SIMD3<Float>](), turned = [SIMD4<Float>]()
+    at.reserveCapacity(count * inner.count)
+    turned.reserveCapacity(count * inner.count)
+    for i in positions.indices {
+      let p = positions[i], a = turns[i], u = SIMD3(a.x, a.y, a.z)
+      for j in inner.positions.indices {
+        let b = inner.turns[j], v = SIMD3(b.x, b.y, b.z)
+        at.append(p + Self.spun(a, inner.positions[j]))
+        turned.append(SIMD4(a.w * v + b.w * u + cross(u, v), a.w * b.w - dot(u, v)))
+      }
+    }
+    return CopyPlaces(positions: at, turns: turned, names: called)
+  }
+
+  /// The first `count` of them, and all others.
+  public func split(at count: Int) -> (first: CopyPlaces, rest: CopyPlaces) {
+    let n = max(0, min(count, self.count))
+    // The rest goes on with its own names, so they are written out when there were none.
+    let called = names.isEmpty ? (n..<self.count).map { UInt32($0) } : Array(names[n...])
+    return (CopyPlaces(positions: Array(positions[..<n]), turns: Array(turns[..<n]), names: names.isEmpty ? [] : Array(names[..<n])),
+            CopyPlaces(positions: Array(positions[n...]), turns: Array(turns[n...]), names: called))
+  }
+
+  /// The box around the points under each of the matrices, added to `box`. Start from an empty box: low at infinity and high at minus infinity.
+  public static func add(_ points: [SIMD3<Float>], under matrices: [simd_float4x4], to box: inout (low: SIMD3<Float>, high: SIMD3<Float>)) {
+    var low = box.low, high = box.high
+    for m in matrices {
+      let x = m.columns.0, y = m.columns.1, z = m.columns.2, t = m.columns.3
+      for p in points {
+        let q = x * p.x + y * p.y + z * p.z + t, at = SIMD3(q.x, q.y, q.z)
+        low = simd_min(low, at)
+        high = simd_max(high, at)
+      }
+    }
+    box = (low, high)
+  }
+
   static func matrix(_ p: SIMD3<Float>, _ q: SIMD4<Float>) -> simd_float4x4 {
     simd_float4x4(SIMD4(spun(q, [1, 0, 0]), 0), SIMD4(spun(q, [0, 1, 0]), 0), SIMD4(spun(q, [0, 0, 1]), 0), SIMD4(p, 1))
   }

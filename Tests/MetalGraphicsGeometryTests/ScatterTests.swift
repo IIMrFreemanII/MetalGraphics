@@ -143,8 +143,11 @@ final class ScatterTests: XCTestCase {
     let grid = try grid()
     XCTAssertTrue(fault { _ = try self.input(.scatter, ["by": .text("density"), "density": .number(1_000_000)], grid).scattered() }
       .hasSuffix("copies; the most is 1,000,000."))
-    XCTAssertTrue(fault { _ = try self.input(.scatter, ["number": .number(1_000_000)], grid, models: ["with": self.model(faces: .sphere)]).scattered() }
-      .hasPrefix("That is too much to draw: 1,000,000 copies"))
+    // Each copy brings what stands on it.
+    let tree = CopyModel(key: "tree", turn: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), extent: { CopyExtent(low: [0, -1, 0], high: [1, 1, 1], things: 1001) })
+    XCTAssertEqual(fault { _ = try self.input(.scatter, ["number": .number(1000)], grid, models: ["with": tree]).scattered() },
+                   "That would be 1,001,000 things with those that stand on the copies; the most is 1,000,000.")
+    XCTAssertEqual(try input(.scatter, ["number": .number(999)], grid, models: ["with": tree]).scattered()[0].places.count, 999)
     XCTAssertEqual(fault { _ = try self.input(.scatter, ["share": .number(0)], grid).scattered() }, "Every share is 0.")
   }
 

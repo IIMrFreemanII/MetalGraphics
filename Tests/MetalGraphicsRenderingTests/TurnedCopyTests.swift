@@ -1,4 +1,5 @@
 import Metal
+import MetalGraphicsEffects
 import MetalGraphicsGeometry
 import MetalGraphicsNodes
 import XCTest
@@ -278,8 +279,11 @@ final class TurnedCopyTests: XCTestCase {
     var third = SceneObject(shape: .cube)
     try third.setOperations(graph)
     scene.objects.append(third)
+    // What has copies on it is copied with them; only what has no mesh of its own is not.
+    XCTAssertEqual(try scene.objects[2].result(GeometryCook(), among: scene.objects).copies.map(\.places.count), [200])
+    scene.objects[0].effect = EffectGraph()
     XCTAssertThrowsError(try scene.objects[2].result(GeometryCook(), among: scene.objects)) {
-      XCTAssertEqual(($0 as? StepFault)?.fault.message, "Slab has copies on it already. Bake it first.")
+      XCTAssertEqual(($0 as? StepFault)?.fault.message, "An effect has no mesh to work on.")
     }
     // An object that is gone takes its copies with it.
     scene.objects.remove(at: 1)

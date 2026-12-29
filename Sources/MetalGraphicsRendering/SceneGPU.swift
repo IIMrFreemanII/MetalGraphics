@@ -743,6 +743,10 @@ public final class SceneGPU {
   public var isRefiningMeshlets: Bool { refinement != nil }
 
   private var preparation: GeometryPreparation?
+  /// The geometry that could not be made, and why: nobody tries it again for every picture.
+  private var failure: (of: GeometryPreparation, error: any Error)? { didSet { geometryFailures += failure == nil ? 0 : 1 } }
+  /// Internal for tests.
+  private(set) var geometryFailures = 0
   private var automaticRefinement = false
   private var refinement: MeshletRefinement?
   private let refinementQueue = DispatchQueue(label: "renderer.meshlets.refine", qos: .utility)
@@ -762,7 +766,7 @@ public final class SceneGPU {
       // An undo may restore this cache before the replacement finishes.
       cache?.attemptedRefinement = false
     }
-    guard let ready = onGeometryReady, cache == nil || !matchesGeometry(scene) else {
+    guard let ready = onGeometryReady, cache == nil || !matchesGeometry(scene), failure?.of.matches(scene) != true else {
       preparation = nil
       return true
     }
@@ -870,15 +874,27 @@ public final class SceneGPU {
   }
 
   private func makeResources(_ scene: RenderScene) throws -> StudioResources {
+    if let failure, failure.of.matches(scene) { throw failure.error }
+    failure = nil
     if let preparation, preparation.matches(scene) {
       guard let (result, elapsed) = preparation.result.withLock({ $0 }) else {
         throw RenderFailure("Preparing meshlets…")
       }
       self.preparation = nil
-      return try StudioResources(result.get(), device, elapsed: elapsed)
+      do {
+        return try StudioResources(result.get(), device, elapsed: elapsed)
+      } catch {
+        failure = (preparation, error)
+        throw error
+      }
     }
     preparation = nil
-    return try StudioResources(scene, device, builder: meshletBuilder, store: store, refined: automaticRefinement, policy: reliefPolicy, view: lastView)
+    do {
+      return try StudioResources(scene, device, builder: meshletBuilder, store: store, refined: automaticRefinement, policy: reliefPolicy, view: lastView)
+    } catch {
+      failure = (GeometryPreparation(scene, reliefPolicy, lastView), error)
+      throw error
+    }
   }
 
   private let meshletBuilder: MeshletBuilder
