@@ -33,6 +33,9 @@ public struct MaterialGraph: Codable, Sendable, Hashable {
       case driven
       /// A number 0...1 that is another one for each copy, object or part. Another `seed` gives another number. Only the path tracer on NVIDIA GPUs draws it; elsewhere it is 0.5.
       case varied
+      /// The colour that the points of the mesh have (`SceneMesh.colors`, white where they have none), as light times that of the node's `value`, which is white in a new one. Only the path tracer on
+      /// NVIDIA GPUs draws it; elsewhere it is the `value` alone.
+      case painted
     }
     public var id: String
     public var kind: Kind
@@ -114,9 +117,10 @@ extension MaterialGraph.Node.Kind {
     // single time and nothing beside it; start is where its lower edge lies along the axis or, on a
     // disc, away from it. Patches takes each bit of a large surface from another place of the picture,
     // turned another way, so that nothing repeats: for gravel, concrete, grass, what has no direction.
+    // Second takes the mesh's other texture coordinates (`SceneMesh.uv2`), when it lies by those.
     case .image:
       [.init("size", 0.5, 0.0005...100), .init("lay", 0, 0...Float(PatternLay.mapped.rawValue)), .init("around", 1, 1...1000),
-       .init("angle", 0, -180...180), .init("once", 0, 0...1), .init("start", 0, -100...100), .init("patches", 0, 0...1)]
+       .init("angle", 0, -180...180), .init("once", 0, 0...1), .init("start", 0, -100...100), .init("patches", 0, 0...1), .init("second", 0, 0...1)]
     // What a range maps to 0 and 1, and the limits of what is driven: they say how deep its relief can get.
     case .range, .driven: [.init("from", 0, -100...100), .init("to", 1, -100...100)]
     case .varied: [.init("seed", 0, 0...9999)]
@@ -130,7 +134,7 @@ extension MaterialGraph.Node.Kind {
   /// The links this kind of node must have, then those it may have.
   public var sockets: (needed: [String], optional: [String]) {
     switch self {
-    case .color, .value, .vector, .position, .corners, .edges, .facing, .driven, .varied: ([], [])
+    case .color, .value, .vector, .position, .corners, .edges, .facing, .driven, .varied, .painted: ([], [])
     case .multiply, .add, .subtract, .minimum, .maximum, .dot: (["a", "b"], [])
     case .mix: (["a", "b", "factor"], [])
     case .power: (["value", "exponent"], [])
@@ -965,9 +969,13 @@ public struct SurfaceWriter {
     seeds[seed] = id
     return id
   }
+  /// The colour that the points of the mesh have, tinted.
+  public mutating func painted(_ tint: SIMD3<Float> = .one) -> String { nodes.first { $0.kind == .painted && $0.value == tint }?.id ?? put(.painted, tint) }
   public mutating func plus(_ a: String, _ b: String) -> String { put(.add, .zero, ["a": a, "b": b]) }
   public mutating func minus(_ a: String, _ b: String) -> String { put(.subtract, .zero, ["a": a, "b": b]) }
   public mutating func times(_ a: String, _ b: String) -> String { put(.multiply, .zero, ["a": a, "b": b]) }
+  /// `a` to the power of `b`. Below 0 it counts as 0.
+  public mutating func raised(_ a: String, to b: String) -> String { put(.power, .zero, ["value": a, "exponent": b]) }
   public mutating func sum(_ first: String, _ rest: String...) -> String {
     var total = first
     for v in rest { total = plus(total, v) }
@@ -1045,11 +1053,12 @@ public struct SurfaceWriter {
   /// A picture `size` metres wide. See `Kind.settings` for the rest.
   public mutating func image(
     _ image: SceneImage, size: Float = 0.5, lay: PatternLay = .sides, axis: SIMD3<Float> = [0, 1, 0], around: Float = 1,
-    angle: Float = 0, once: Bool = false, start: Float = 0, patches: Bool = false, at: String? = nil
+    angle: Float = 0, once: Bool = false, start: Float = 0, patches: Bool = false, second: Bool = false, at: String? = nil
   ) -> String {
     var settings: [String: Float] = ["size": size, "lay": Float(lay.rawValue), "around": around, "angle": angle, "once": once ? 1 : 0, "start": start]
     // Only where asked for: a file with the setting says so by its version.
     if patches { settings["patches"] = 1 }
+    if second { settings["second"] = 1 }
     let id = put(.image, axis, at.map { ["position": $0] } ?? [:], settings)
     nodes[nodes.count - 1].image = image
     return id

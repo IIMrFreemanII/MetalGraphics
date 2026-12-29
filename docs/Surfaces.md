@@ -118,6 +118,17 @@ what has a direction, as wood or bricks in a picture, or for letters. It works f
 Only the path tracer on NVIDIA GPUs draws both. Metal draws a `varied` node as 0.5, and pictures as they were. A scene with either is saved with version 15. A scene without a `varied` node keeps no names in
 its file, and its copies are called by their order. When the material of what is copied becomes varied, `SceneObject.links(among:)` changes: an app works the operations out again, and the copies have their names.
 
+## Colours at the points of a mesh, and a second set of coordinates
+
+A mesh can bring a colour for each of its points (`SceneMesh.colors`, linear light, 0 or more), as scans, painted models and simulations have them. A node `painted` is that colour, times a tint
+(`SurfaceWriter.painted(_:)`), and feeds whatever a colour can feed. On a mesh without colours it is the tint alone. The sockets for colour and glow hold a value to 0...1, so a colour above 1 counts only on its way through other nodes.
+
+`SceneMesh.uv2` is a second set of texture coordinates. A picture that lies `mapped` takes it with the setting `second` (`SurfaceWriter.image(…, second: true)`): a baked shadow or a large stain over small tiles.
+
+Only the path tracer on NVIDIA GPUs draws both. Metal draws `painted` as its tint, and such a picture by the first coordinates. A scene with either, or with a mesh that has them, is saved with version 19.
+
+A picture of normals with the role `.normal` leans up with its green, as the files of others have it, and one without a role, such as `SurfaceModel.bakeNormals` makes, leans down.
+
 ## Files and programs
 
 A scene with a material that has `layers`, an `opacityMap`, or a graph that feeds one, is saved with version 12, and one with glass that throws light aside with version 18. Other scenes are saved as before.
@@ -126,6 +137,7 @@ A material's program ends with five rows for its layers, colours in linear light
 An `opacity` that nodes feed is a part of its own after them: a row that says how many constants and steps it has, and the flag 32. What is in glass and an even opacity need no program.
 What Metal draws is the same material without the rows and without the patterns that feed the layers and the opacity, with 0.5 for `varied` and without patches (`SurfaceKey`).
 A `varied` node is step 24 with its seed in `data.x`, and a picture in patches has the option 512 in `code.w` of its step.
+A `painted` node is step 25 with its tint in linear light in `data`, and a picture by the second coordinates has the option 1024.
 
 ## Presets
 

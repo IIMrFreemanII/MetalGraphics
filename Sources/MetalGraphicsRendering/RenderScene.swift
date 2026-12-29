@@ -93,6 +93,7 @@ public struct SceneMaterial: Codable, Equatable, Sendable {
   public var emissionMap: SceneImage?
   public var baseMap: SceneImage?
   public var metalRoughMap: SceneImage?
+  /// Red leans to the right. Green leans up in a picture with the role `normal`, as in files, and down, as texture coordinates count, in one without a role, as `SurfaceModel.bakeNormals` makes it.
   public var normalMap: SceneImage?
   /// A picture that says how much of the surface is there (`SceneImage.Role.opacity`), over `SurfaceLayers.opacity`. Only the path tracer on NVIDIA GPUs draws holes.
   public var opacityMap: SceneImage?
@@ -362,6 +363,8 @@ public struct SceneLight: Identifiable, Codable, Equatable, Sendable {
   public var lights: ObjectSet?, shadows: ObjectSet?
   /// Lamps with the same name share a layer when a picture is taken apart into its lights. Nil is one of its own.
   public var layer: String?
+  /// Of a spot without a `profile`: over how much of its cone, from the edge inwards, its light fades, 0...1. Nil is `usualSoftness`, 0 ends at once. It came with version 19.
+  public var softness: Float?
 
   /// The size of a real sun and a real bulb.
   public static let sunAngle: Float = 0.53, bulbRadius: Float = 0.03
@@ -554,7 +557,7 @@ public struct RenderScene: Equatable, Sendable {
     // Read the version before decoding version-specific fields.
     struct Header: Decodable { let version: Int }
     let version = try JSONDecoder().decode(Header.self, from: data).version
-    guard (1...18).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
+    guard (1...19).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
     let decoder = JSONDecoder()
     decoder.userInfo[SceneImages.key] = SceneImages()
     let file = try decoder.decode(FileContents.self, from: data)
@@ -581,6 +584,11 @@ public struct RenderScene: Equatable, Sendable {
     return scene
   }
 
+  /// Whether the scene holds what an app from before version 19 would lose or fail to read: colours at the points of a mesh, and a second set of its texture coordinates.
+  private var isPainted: Bool {
+    func has(_ mesh: SceneMesh?) -> Bool { mesh.map { !$0.uv2.isEmpty || !$0.colors.isEmpty } == true }
+    return hasMaterial { $0.isPainted || $0.isSecond } || objects.contains { has($0.mesh) || has($0.startMesh) }
+  }
   /// Whether the scene holds what an app from before version 18 would lose or fail to read: glass that throws light about inside, and clouds.
   private var holdsClouds: Bool {
     objects.contains { $0.effect?.isCloud == true } || hasMaterial { material in material.layers.map { $0.scatterDepth != nil || $0.scatterColor != nil || $0.scatterOnwards != nil } == true }
@@ -634,7 +642,7 @@ public struct RenderScene: Equatable, Sendable {
     try validate()
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: holdsClouds ? 18 : copiesWholes ? 17 : isPhotographed ? 16 : varies ? 15 : hasLamps ? 14 : !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
+    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: isPainted || lights.contains { $0.softness != nil } ? 19 : holdsClouds ? 18 : copiesWholes ? 17 : isPhotographed ? 16 : varies ? 15 : hasLamps ? 14 : !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
     let encoder = JSONEncoder()
     // Older apps look for the pixels in each material.
     if file.version >= 5 { encoder.userInfo[SceneImages.key] = SceneImages() }

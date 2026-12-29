@@ -87,6 +87,13 @@ extension SceneLight {
     let tint = displayToLinear(color)
     return (temperature.map { tint * LampColor.light(kelvin: $0) } ?? tint) * intensity
   }
+  /// How soft the edge of a spot's cone is unless its `softness` says otherwise.
+  public static let usualSoftness: Float = 0.2
+  /// The cosines of the half-angles up to which a spot shines as in its middle, and beyond which it gives nothing. The two are never the same.
+  public var cone: (full: Float, edge: Float) {
+    let outer = spotAngle * (.pi / 180)
+    return (cos(outer * (1 - max(softness ?? Self.usualSoftness, 0.002))), cos(outer))
+  }
   /// Whether it has more than an app from before version 14 of a scene file knows.
   var isRich: Bool {
     kind == .disc || kind == .tube || off != nil || temperature != nil || length != nil || profile != nil || picture != nil || doors != nil || spread != nil || roll != nil || mount != nil || lights != nil
@@ -98,6 +105,7 @@ extension SceneLight {
     if let length, !(0.01...1000).contains(length) { return "A tube is 0.01 to 1000 metres long." }
     if let spread, !(1...180).contains(spread) { return "An area spreads its light over 1 to 180 degrees." }
     if let roll, !(-360...360).contains(roll) { return "A lamp is turned by -360 to 360 degrees." }
+    if let softness, !(0...1).contains(softness) { return "A spot fades over 0 to 1 of its cone." }
     if let layer, layer.isEmpty || layer.count > 64 { return "The name of a layer has 1 to 64 letters." }
     return doors?.problem
   }
@@ -112,6 +120,15 @@ extension SceneLight {
     guard let roll, roll != 0 else { return left }
     let turn = roll * (.pi / 180)
     return simd_normalize(left * cos(turn) + simd_cross(way, left) * sin(turn))
+  }
+
+  /// Where it stands by its own numbers, in the space of what it sits on if it does.
+  public func place(_ number: Int = 0) -> LampPlace { .init(light: number, position: position, direction: way, left: left) }
+  /// Puts it there. What of its turn round its direction is left becomes its `roll`.
+  public mutating func stand(at place: LampPlace) {
+    (position, direction) = (place.position, place.direction)
+    let plain = Self.left(of: place.direction), roll = atan2(simd_dot(simd_cross(plain, place.left), place.direction), simd_dot(plain, place.left)) * (180 / .pi)
+    self.roll = abs(roll) < 0.001 ? nil : roll
   }
 }
 
@@ -158,7 +175,7 @@ extension RenderScene {
       sets = builder.sets().filter { !used.contains($0.owner.id) }
     }
     for (number, light) in lights.enumerated() where light.isOn {
-      let own = LampPlace(light: number, position: light.position, direction: light.way, left: light.left)
+      let own = light.place(number)
       guard let mount = light.mount else { places.append(own); continue }
       guard let index = known[mount.id] else { continue }
       let thing = objects[index]
@@ -193,12 +210,11 @@ extension RenderScene {
       return objects.first { $0.id == mount.id }.map { .some($0.transform.matrix) }
     }
     guard let old = frame(light.mount), let new = frame(mount) else { return nil }
-    var place = LampPlace(light: 0, position: light.position, direction: light.way, left: light.left), result = light
+    var place = light.place(), result = light
     if let old { place = place.on(old) }
     if let new { place = place.on(new.inverse) }
-    (result.mount, result.position, result.direction) = (mount, place.position, place.direction)
-    let plain = SceneLight.left(of: place.direction), roll = atan2(simd_dot(simd_cross(plain, place.left), place.direction), simd_dot(plain, place.left)) * (180 / .pi)
-    result.roll = abs(roll) < 0.001 ? nil : roll
+    result.mount = mount
+    result.stand(at: place)
     return result
   }
 
@@ -260,7 +276,7 @@ private extension SceneLight {
 }
 
 /// Light of a colour as a display shows it, and back.
-private func displayToLinear(_ color: SIMD3<Float>) -> SIMD3<Float> {
+func displayToLinear(_ color: SIMD3<Float>) -> SIMD3<Float> {
   func one(_ v: Float) -> Float { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
   return [one(color.x), one(color.y), one(color.z)]
 }

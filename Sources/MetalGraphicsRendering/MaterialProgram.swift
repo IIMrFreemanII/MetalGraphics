@@ -148,7 +148,7 @@ extension MaterialGraph.Node.Kind {
   /// Varies from point to point. Everything else is only as varied as what feeds it.
   var isPattern: Bool {
     switch self {
-    case .position, .noise, .cells, .scratches, .brushed, .bands, .knurl, .weave, .image, .corners, .edges, .facing, .varied: true
+    case .position, .noise, .cells, .scratches, .brushed, .bands, .knurl, .weave, .image, .corners, .edges, .facing, .varied, .painted: true
     default: false
     }
   }
@@ -173,6 +173,8 @@ extension MaterialGraph.Node {
     let lay = (settings?["lay"] ?? 0).rounded()
     return [PatternLay.sides, .flat, .mapped].contains { Float($0.rawValue) == lay }
   }
+  /// A picture that follows the mesh's second texture coordinates.
+  var isSecond: Bool { isMapped && (settings?["second"] ?? 0) >= 0.5 }
 }
 
 extension MaterialGraph {
@@ -205,6 +207,9 @@ extension MaterialGraph {
   public var isMapped: Bool { nodes.contains { $0.isMapped } }
   /// Whether something of it is another one for each copy, object or part.
   public var isVaried: Bool { nodes.contains { $0.kind == .varied } }
+  /// Whether it asks for the colours at the points of a mesh, and for its second texture coordinates.
+  public var isPainted: Bool { nodes.contains { $0.kind == .painted } }
+  public var isSecond: Bool { nodes.contains { $0.isSecond } }
   /// Whether a picture of it lies in patches.
   public var isPatched: Bool { nodes.contains { $0.isPatched } }
 
@@ -420,9 +425,9 @@ private struct MaterialCompiler {
         let own = (3..<n.kind.settings.count).map(setting) + [0, 0, 0]
         result.append(.init(code: .zero, data: [setting(2).rounded(), own[0], own[1], own[2]]))
       case .image:
-        // code.w: bit 0 the position, 4 to 6 how it lies, 8 whether it shows only once, 9 whether it lies in patches.
+        // code.w: bit 0 the position, 4 to 6 how it lies, 8 whether it shows only once, 9 whether it lies in patches, 10 whether by the mesh's second texture coordinates.
         let picture = n.image!, role = SceneImage.Role.allCases.firstIndex(of: picture.role ?? .color)!
-        let options = placed | UInt32(setting(1).rounded()) << 4 | (setting(4) >= 0.5 ? 256 : 0) | (n.isPatched ? 512 : 0)
+        let options = placed | UInt32(setting(1).rounded()) << 4 | (setting(4) >= 0.5 ? 256 : 0) | (n.isPatched ? 512 : 0) | (n.isSecond ? 1024 : 0)
         result.append(.init(code: [22, r, sources, options], data: SIMD4(axis, 1 / setting(0))))
         result.append(.init(
           code: [pictures[picture.id] ?? 0, UInt32(role), 0, 0],
@@ -444,6 +449,8 @@ private struct MaterialCompiler {
       case .edges: result.append(.init(code: [16, r, 0, 0], data: [setting(0), 0, 0, 0]))
       case .facing: result.append(.init(code: [17, r, 0, 0], data: SIMD4(axis, 0)))
       case .varied: result.append(.init(code: [24, r, 0, 0], data: [setting(0).rounded(), 0, 0, 0]))
+      // Its tint is a factor for light.
+      case .painted: result.append(.init(code: [25, r, 0, 0], data: SIMD4(displayToLinear(n.value), 0)))
       default: throw StudioError.invalid("A surface cannot feed another node.")
       }
       return r
@@ -492,6 +499,7 @@ extension MaterialGraph {
     case .image: v = n.image.map { $0.role == .normal ? .zero : $0.average } ?? SIMD3(repeating: 0.5)
     case .facing: v = SIMD3(repeating: 0.25)
     case .varied: v = SIMD3(repeating: 0.5)
+    case .painted: v = n.value
     case .bands: v = SIMD3(repeating: n.settings?["fill"] ?? 0.5)
     case .knurl: v = SIMD3(repeating: 0.4)
     case .weave: v = SIMD3(repeating: 0.6)

@@ -119,8 +119,9 @@ static uint owner(uint which,device const float4* copies) { return which&TURN ? 
 static float3 spun(float4 q,float3 v) { return (q.w*q.w-dot(q.xyz,q.xyz))*v+2*dot(q.xyz,v)*q.xyz+2*q.w*cross(q.xyz,v); }
 struct Step { uint4 code; float4 data; };
 // rest: x bit 0 the rest is known, bit 1 the triangles were cut for relief, bit 2 they bend; y from a
-// point to its rest; z whether anything follows the texture coordinates of a picture; w, with bits 1 and 2,
-// the same as y for where relief had put the point before the surface bent.
+// point to its rest; z bit 0 whether anything follows the texture coordinates of a picture, bit 1 whether
+// the green of `normal` leans up in the picture and not down; w, with bits 1 and 2 of x, the same as y for
+// where relief had put the point before the surface bent.
 // A map is its first pixel and size in the old atlas or, with w set, the number of its texture.
 struct Maps { uint4 color,mr,normal,emission,span,rest; };
 struct Picture { texture2d<float> t; };
@@ -434,6 +435,7 @@ static Mat material(device const Instance &o,device const Maps &m,Hit h,float wi
  return {linearRGB(o.color.rgb)*mapRGB(pixels,m.color,uv,wide),linearRGB(o.emission.rgb)*o.params.y*mapRGB(pixels,m.emission,uv,wide),
  clamp(o.color.a*mr.g,0.035f,1.f),o.params.x*mr.b,o.params.z,o.params.w};
 }
+static float3 leaning(device const Maps& m,float3 tex) { return m.rest.z&2 ? float3(tex.x,1-tex.y,tex.z) : tex; }
 static float3 mappedNormal(float3 n,float3 dp,float3 dq,float2 du,float2 dv,float3 tex) {
  float det = du.x*dv.y-du.y*dv.x;
  if (abs(det)<1e-10f) return n;
@@ -470,7 +472,7 @@ static bool same(Hit a,Hit b) { return TURNED ? a.which==b.which : a.id==b.id; }
 static void unfold(thread Hit& h,uint3 at,device const Vertex* v,device const Instance* objects,device const Maps* maps,device const Rest* rests) {
  h.gu=0; h.gv=0;
  uint4 rest=maps[h.id].rest;
- if(!rest.z) return;
+ if(!(rest.z&1)) return;
  Vertex a=v[at.x], b=v[at.y], c=v[at.z];
  float3 e,f;
  if(DEEP && rest.x) {
@@ -550,7 +552,7 @@ static void meet(thread Hit& hit,Landing at,float3 d,float wide,
  if(PICTURED) unfold(hit,uint3(indices[j],indices[j+1],indices[j+2]),v,objects,maps,rests);
  if(maps[id].normal.y) {
   float4x4 m=objects[id].model;
-  n=mappedNormal(n,(m*float4(spun(hit,b.p.xyz-a.p.xyz),0)).xyz,(m*float4(spun(hit,c.p.xyz-a.p.xyz),0)).xyz,du,dv,mapRGB(pixels,maps[id].normal,uv,across(hit,wide)));
+  n=mappedNormal(n,(m*float4(spun(hit,b.p.xyz-a.p.xyz),0)).xyz,(m*float4(spun(hit,c.p.xyz-a.p.xyz),0)).xyz,du,dv,leaning(maps[id],mapRGB(pixels,maps[id].normal,uv,across(hit,wide))));
  }
  bool front=dot(n,d)<0;
  hit.n=front?n:-n; hit.uv=uv; hit.front=front;
@@ -2214,7 +2216,8 @@ static float4 shade(Surface s, uint3 corners, SHADE_PARAMS) {
    float4x4 m=objects[id].model;
    float2 uv=float2(a.p.w,a.n.w);
    n=mappedNormal(n,(m*float4(spun(hit,b.p.xyz-a.p.xyz),0)).xyz,(m*float4(spun(hit,d.p.xyz-a.p.xyz),0)).xyz,
-     float2(b.p.w,b.n.w)-uv,float2(d.p.w,d.n.w)-uv,mapRGB(pixels,maps[id].normal,s.uv,across(hit,c.look.y*distance(f.camera.xyz,s.p)+c.look.z)));
+     float2(b.p.w,b.n.w)-uv,float2(d.p.w,d.n.w)-uv,
+     leaning(maps[id],mapRGB(pixels,maps[id].normal,s.uv,across(hit,c.look.y*distance(f.camera.xyz,s.p)+c.look.z))));
  }
  if(dot(n,view)<0) { n=-n; if(GLASSY) hit.front=false; }
  hit.n=n;

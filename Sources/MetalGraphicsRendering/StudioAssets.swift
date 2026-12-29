@@ -27,12 +27,16 @@ public struct SceneMesh: Codable, Equatable, Sendable {
   /// from its first corner to its second, bit 1 the next, bit 2 the last. The wireframe leaves them out.
   /// Empty when every triangle is a face.
   public internal(set) var inner: [UInt8]
+  /// Texture coordinates of another set, for pictures that lie by those (`second` of an `image` node), and a colour at each point, in linear light, for the node `painted`. Empty when it has none. Only the
+  /// path tracer on NVIDIA GPUs draws them, and what cuts, joins or bends a mesh to another one leaves them out.
+  public let uv2: [SIMD2<Float>], colors: [SIMD3<Float>]
   public init(
     positions: [SIMD3<Float>], normals: [SIMD3<Float>] = [], uv: [SIMD2<Float>] = [],
-    indices: [UInt32], copies: PointCloud? = nil, inner: [UInt8] = []
+    indices: [UInt32], copies: PointCloud? = nil, inner: [UInt8] = [], uv2: [SIMD2<Float>] = [], colors: [SIMD3<Float>] = []
   ) throws {
     id = UUID()
     self.inner = inner
+    (self.uv2, self.colors) = (uv2, colors)
     self.positions = positions
     self.indices = indices
     self.copies = copies
@@ -63,11 +67,18 @@ public struct SceneMesh: Codable, Equatable, Sendable {
     form = mesh.formID
     self.copies = copies
     (positions, normals, uv, indices, inner) = (mesh.positions, mesh.normals, mesh.uv, mesh.indices, mesh.inner)
+    (uv2, colors) = (mesh.uv2, mesh.colors)
   }
 
   /// A mesh of this many points is saved as bytes: numbers written out take five times the room.
   static let packs = 100_000
-  private enum Keys: String, CodingKey { case id, positions, normals, uv, indices, copies, packed, inner }
+  private enum Keys: String, CodingKey { case id, positions, normals, uv, indices, copies, packed, inner, uv2, colors }
+  /// So many numbers to a point, little-endian.
+  private static func bytes(_ values: some Sequence<Float>) -> Data { values.reduce(into: Data()) { data, v in withUnsafeBytes(of: v.bitPattern.littleEndian) { data.append(contentsOf: $0) } } }
+  private static func numbers(_ data: Data?) -> [Float] {
+    guard let data else { return [] }
+    return data.withUnsafeBytes { raw in (0..<raw.count / 4).map { Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 4, as: UInt32.self))) } }
+  }
   /// The numbers of all points and corners, little-endian, one array after the other.
   private struct Packed: Codable { let points, corners: Int; let data: Data }
 
@@ -80,6 +91,9 @@ public struct SceneMesh: Codable, Equatable, Sendable {
     id = try c.decode(UUID.self, forKey: .id)
     copies = try c.decodeIfPresent(PointCloud.self, forKey: .copies)
     inner = try c.decodeIfPresent(Data.self, forKey: .inner).map(Array.init) ?? []
+    let more = Self.numbers(try c.decodeIfPresent(Data.self, forKey: .uv2)), painted = Self.numbers(try c.decodeIfPresent(Data.self, forKey: .colors))
+    uv2 = (0..<more.count / 2).map { [more[2 * $0], more[2 * $0 + 1]] }
+    colors = (0..<painted.count / 3).map { [painted[3 * $0], painted[3 * $0 + 1], painted[3 * $0 + 2]] }
     guard let packed = try c.decodeIfPresent(Packed.self, forKey: .packed) else {
       positions = try c.decode([SIMD3<Float>].self, forKey: .positions)
       normals = try c.decode([SIMD3<Float>].self, forKey: .normals)
@@ -87,8 +101,8 @@ public struct SceneMesh: Codable, Equatable, Sendable {
       indices = try c.decode([UInt32].self, forKey: .indices)
       return
     }
-    let n = packed.points, size = n.multipliedReportingOverflow(by: 32), more = packed.corners.multipliedReportingOverflow(by: 4)
-    guard n > 0, packed.corners > 0, !size.overflow, !more.overflow, packed.data.count == size.partialValue + more.partialValue else {
+    let n = packed.points, size = n.multipliedReportingOverflow(by: 32), corners = packed.corners.multipliedReportingOverflow(by: 4)
+    guard n > 0, packed.corners > 0, !size.overflow, !corners.overflow, packed.data.count == size.partialValue + corners.partialValue else {
       throw StudioError.invalid("Malformed packed mesh.")
     }
     (positions, normals, uv, indices) = packed.data.withUnsafeBytes { raw in
@@ -105,6 +119,8 @@ public struct SceneMesh: Codable, Equatable, Sendable {
     if let shapes = encoder.userInfo[SceneShapes.key] as? SceneShapes { return shapes.write(self) }
     try c.encodeIfPresent(copies, forKey: .copies)
     if !inner.isEmpty { try c.encode(Data(inner), forKey: .inner) }
+    if !uv2.isEmpty { try c.encode(Self.bytes(uv2.lazy.flatMap { [$0.x, $0.y] }), forKey: .uv2) }
+    if !colors.isEmpty { try c.encode(Self.bytes(colors.lazy.flatMap { [$0.x, $0.y, $0.z] }), forKey: .colors) }
     guard isPacked else {
       try c.encode(positions, forKey: .positions)
       try c.encode(normals, forKey: .normals)
@@ -127,6 +143,8 @@ public struct SceneMesh: Codable, Equatable, Sendable {
     try copies?.validate()
     guard !positions.isEmpty, !indices.isEmpty, indices.count % 3 == 0,
       inner.isEmpty || inner.count == indices.count / 3,
+      uv2.isEmpty || uv2.count == positions.count && uv2.allSatisfy({ $0.x.isFinite && $0.y.isFinite }),
+      colors.isEmpty || colors.count == positions.count && colors.allSatisfy({ $0.isFiniteVector && $0.min() >= 0 }),
       Streams.areValid(positions, normals, uv, indices)
     else { throw StudioError.invalid("Malformed indexed mesh.") }
   }

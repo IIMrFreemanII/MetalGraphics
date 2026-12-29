@@ -2253,12 +2253,12 @@ public final class SceneGPU {
     for index in 0..<count {
       let light = scene.lights[index]
       let direction = simd_length_squared(light.direction) > 0 ? simd_normalize(light.direction) : [0, 1, 0]
-      let outer = light.spotAngle * (.pi / 180)
+      let cone = light.cone
       let kind: Float = light.kind == .directional ? 0 : light.kind == .point ? 1 : light.kind == .area ? 3 : 2
       lights[index] = GPULight(
-        positionKind: SIMD4(light.position, kind), direction: SIMD4(direction, cos(outer)),
+        positionKind: SIMD4(light.position, kind), direction: SIMD4(direction, cone.edge),
         colorIntensity: SIMD4(light.color, light.intensity),
-        params: [kind == 3 ? light.size?.x ?? 1 : max(light.range, 0.01), kind == 3 ? light.size?.y ?? 1 : cos(outer * 0.8), light.castsShadows ? 1 : 0, 0])
+        params: [kind == 3 ? light.size?.x ?? 1 : max(light.range, 0.01), kind == 3 ? light.size?.y ?? 1 : cone.full, light.castsShadows ? 1 : 0, 0])
     }
   }
 }
@@ -2901,18 +2901,19 @@ private final class StudioResources {
         }
         records.append([UInt32(spans[keys[index]]!.lowerBound), program.x, program.y, program.z])
         // Bit 0: the surface before it moved is known. Bit 1: its triangles were cut for relief.
-        // Bit 2: it bends. Then what turns the number of a point into that of its rest, and whether the
-        // shader has to know how texture coordinates run across it. Last, for one with relief that bends, the same for
-        // where the relief had put the point before that.
+        // Bit 2: it bends. Then what turns the number of a point into that of its rest, and with bit 0 whether the
+        // shader has to know how texture coordinates run across it, with bit 1 that the green of its normal map is up.
+        // Last, for one with relief that bends, the same for where the relief had put the point before that.
+        let lies: UInt32 = (textured ? 1 : 0) | (o.material.normalMap?.role == .normal ? 2 : 0)
         if keys[index].relief != nil, let cut, let asset = cuts[keys[index]] {
           records.append([
-            asset.bends ? 7 : 3, UInt32(cut.rests) &- UInt32(cut.vertices), textured ? 1 : 0,
+            asset.bends ? 7 : 3, UInt32(cut.rests) &- UInt32(cut.vertices), lies,
             asset.bends ? cut.still(asset) &- UInt32(cut.vertices) : 0,
           ])
         } else if program.y >> 16 != 0 || program.z >> 16 != 0, let offset = restOffsets[keys[index]] {
-          records.append([5, offset, textured ? 1 : 0, 0])
+          records.append([5, offset, lies, 0])
           sticks = true
-        } else { records.append([0, 0, textured ? 1 : 0, 0]) }
+        } else { records.append([0, 0, lies, 0]) }
       }
       let numbers = try fades.numbers(bumped.map { ($0.key, $0.object, spans[keys[$0.object]]!.count / 3, $0.from) }, device)
       for (one, number) in zip(bumped, numbers) { steps[Int(one.row)].code.z = number }

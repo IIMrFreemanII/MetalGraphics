@@ -449,6 +449,7 @@ final class SceneLampsTests: XCTestCase {
       ("doors", { $0.doors = BarnDoors() }), ("spread", { $0.spread = 90 }), ("roll", { $0.roll = 10 }), ("mount", { $0.mount = LampMount(cube.id) }),
       ("lights", { $0.lights = .only([]) }), ("shadows", { $0.shadows = .except([]) }), ("layer", { $0.layer = "Fill" })]
     for (name, change) in changes { XCTAssertEqual(try version(change), 14, name) }
+    XCTAssertEqual(try version { $0.softness = 0.5 }, 19)
     var seen = cube
     seen.seen = .all
     let (json, loaded) = try saved(RenderScene(objects: [seen], lights: []))
@@ -473,7 +474,7 @@ final class SceneLampsTests: XCTestCase {
       XCTAssertEqual(json["version"] as? Int, version)
       let lights = try XCTUnwrap(json["lights"] as? [[String: Any]]), objects = try XCTUnwrap(json["objects"] as? [[String: Any]])
       XCTAssertEqual(lights.count, scene.lights.count)
-      let new: Set = ["off", "temperature", "length", "profile", "picture", "doors", "spread", "roll", "mount", "lights", "shadows", "layer"]
+      let new: Set = ["off", "temperature", "length", "profile", "picture", "doors", "spread", "roll", "mount", "lights", "shadows", "layer", "softness"]
       for light in lights { XCTAssertEqual(new.intersection(light.keys), []) }
       for object in objects { XCTAssertEqual(Set(["seen", "kin"]).intersection(object.keys), []) }
     }
@@ -503,10 +504,29 @@ final class SceneLampsTests: XCTestCase {
     for v: Float in [0.9, 181] { refuses([changed { $0.spread = v }], "spreads its light") }
     for v: Float in [-361, 361] { refuses([changed { $0.roll = v }], "turned by") }
     for name in ["", String(repeating: "a", count: 65)] { refuses([changed { $0.layer = name }], "1 to 64 letters") }
+    for v: Float in [-0.1, 1.1] { refuses([changed { $0.softness = v }], "of its cone") }
     refuses([changed { $0.doors = BarnDoors(left: 0, right: 0) }], "shut")
     let edges = [changed { $0.temperature = 1000; $0.length = 0.01; $0.spread = 180; $0.roll = -360; $0.layer = String(repeating: "a", count: 64) },
                  changed { $0.temperature = 12000; $0.length = 1000; $0.spread = 1; $0.roll = 360; $0.layer = "a" }]
     XCTAssertNoThrow(try RenderScene(objects: [], lights: edges).validate())
+  }
+
+  func testASpotFadesOverAsMuchOfItsConeAsItIsSoft() {
+    var spot = lamp(.spot)
+    spot.spotAngle = 40
+    let outer = spot.spotAngle * (.pi / 180)
+    // To the bit what it was before lamps had a softness.
+    XCTAssertEqual(spot.cone.full, cos(outer * 0.8))
+    XCTAssertEqual(spot.cone.edge, cos(outer))
+    spot.softness = 0.5
+    XCTAssertEqual(spot.cone.full, cos(20 * .pi / 180), accuracy: 1e-6)
+    spot.softness = 1
+    XCTAssertEqual(spot.cone.full, 1)
+    for angle: Float in [1, 45, 89] {
+      (spot.softness, spot.spotAngle) = (0, angle)
+      XCTAssertGreaterThan(spot.cone.full, spot.cone.edge, "an edge without a width divides by nothing")
+      XCTAssertEqual(acos(spot.cone.full), angle * (.pi / 180), accuracy: 0.004)
+    }
   }
 
   func testAFifthSetOfShadowsIsRefused() {
