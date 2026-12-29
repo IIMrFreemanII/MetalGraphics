@@ -89,7 +89,7 @@ public enum Cryptomatte {
 
     let key = "cryptomatte/\(hex(number(kind)).prefix(7))/"
     let about = [key + "name": kind, key + "hash": "MurmurHash3_32", key + "conversion": "uint32_to_float32", key + "manifest": "{\(manifest.joined(separator: ","))}"]
-    let layers = [first, second, third].enumerated().map { index, pixels in PictureFile.Layer("\(kind)0\(index)", channels: "RGBA", isFine: true, pixels) }
+    let layers = [first, second, third].enumerated().map { index, pixels in PictureFile.Layer("\(kind)0\(index)", channels: "RGBA", isFine: true, pixels, isColor: false) }
     return (layers, about)
   }
 

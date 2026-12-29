@@ -69,4 +69,18 @@ final class StudioPhotoTests: XCTestCase {
     XCTAssertEqual(seen.photo.focus, .distance(2))
     XCTAssertEqual(seen.photo.glare, 0.04)
   }
+
+  func testATableOfColoursIsKeptAndOldSettingsReadAsBefore() throws {
+    var photo = StudioPhoto()
+    let empty = try JSONEncoder().encode(photo)
+    XCTAssertEqual(String(decoding: empty, as: UTF8.self), "{}")
+    XCTAssertEqual(try JSONDecoder().decode(StudioPhoto.self, from: empty).tableStrength, 1)
+    (photo.table, photo.tableStrength) = ("/looks/warm.cube", 0.25)
+    XCTAssertEqual(try JSONDecoder().decode(StudioPhoto.self, from: JSONEncoder().encode(photo)), photo)
+    XCTAssertNil(photo.problem)
+    photo.tableStrength = 2
+    XCTAssertNotNil(photo.problem)
+    XCTAssertNil(StudioPhoto.usual.table)
+    XCTAssertNil(StudioPhoto.worn.table)
+  }
 }

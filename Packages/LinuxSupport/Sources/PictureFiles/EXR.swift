@@ -12,8 +12,11 @@ extension PictureFile {
     public var pixels: [SIMD4<Float>]
     /// Written with 32 bits for each number, and not with 16.
     public var isFine: Bool
+    /// Whether its numbers are red, green and blue, which `Colors` turns.
+    public var isColor: Bool
 
-    public init(_ name: String = "", channels: String = "RGB", isFine: Bool = false, _ pixels: [SIMD4<Float>]) {
+    public init(_ name: String = "", channels: String = "RGB", isFine: Bool = false, _ pixels: [SIMD4<Float>], isColor: Bool? = nil) {
+      self.isColor = isColor ?? channels.hasPrefix("RGB")
       self.name = name
       self.channels = channels
       self.isFine = isFine
@@ -21,15 +24,24 @@ extension PictureFile {
     }
   }
 
-  /// An OpenEXR file of light, row by row from the top: red, green and blue as half floats, rounded towards zero, so that what is too bright for them stays as bright
-  /// as they can be. The fourth number of a point is not written.
-  public static func exr(width: Int, height: Int, light: [SIMD4<Float>]) -> Data {
-    exr(width: width, height: height, layers: [Layer("", channels: "RGB", light)])
+  /// Where a part of a picture lies: so many pixels from the left and the top of a whole one, and the size of that.
+  public struct Frame: Sendable, Hashable, Codable {
+    public var left, top, width, height: Int
+    public init(left: Int, top: Int, width: Int, height: Int) { (self.left, self.top, self.width, self.height) = (left, top, width, height) }
   }
 
-  /// An OpenEXR file of layers. `about` are texts that its header holds under their names.
-  public static func exr(width: Int, height: Int, layers: [Layer], about: [String: String] = [:]) -> Data {
+  /// An OpenEXR file of light, row by row from the top: red, green and blue as half floats, rounded towards zero, so that what is too bright for them stays as bright
+  /// as they can be. The fourth number of a point is not written.
+  public static func exr(width: Int, height: Int, light: [SIMD4<Float>], colors: Colors = .rec709, in frame: Frame? = nil) -> Data {
+    exr(width: width, height: height, layers: [Layer("", channels: "RGB", light)], colors: colors, in: frame)
+  }
+
+  /// An OpenEXR file of layers. `about` are texts that its header holds under their names. The light is that of linear Rec. 709, and the file holds its layers of colours in `colors`. Of a part of a
+  /// picture the file says where that lies in its `frame`, and programs that put pictures together lay it there.
+  public static func exr(width: Int, height: Int, layers: [Layer], about: [String: String] = [:], colors: Colors = .rec709, in frame: Frame? = nil) -> Data {
     precondition(width > 0 && height > 0 && !layers.isEmpty && layers.allSatisfy { $0.pixels.count == width * height }, "These are not the numbers of such a picture.")
+    let frame = frame ?? Frame(left: 0, top: 0, width: width, height: height)
+    precondition(frame.left >= 0 && frame.top >= 0 && frame.left + width <= frame.width && frame.top + height <= frame.height, "The part does not lie in its frame.")
     /// A channel of the file: its name, and where its numbers are.
     struct Channel: Sendable {
       let name: [UInt8]
@@ -54,13 +66,17 @@ extension PictureFile {
     // 1 is a half float, 2 a float.
     field("channels", "chlist", channels.flatMap { $0.name + [0] + numbers([$0.isFine ? 2 : 1, 0, 1, 1]) } + [0])
     field("compression", "compression", [3])
-    let window = numbers([0, 0, UInt32(width - 1), UInt32(height - 1)])
-    field("dataWindow", "box2i", window)
-    field("displayWindow", "box2i", window)
+    field("dataWindow", "box2i", numbers([UInt32(frame.left), UInt32(frame.top), UInt32(frame.left + width - 1), UInt32(frame.top + height - 1)]))
+    field("displayWindow", "box2i", numbers([0, 0, UInt32(frame.width - 1), UInt32(frame.height - 1)]))
     field("lineOrder", "lineOrder", [0])
     field("pixelAspectRatio", "float", numbers([Float(1).bitPattern]))
     field("screenWindowCenter", "v2f", numbers([0, 0]))
     field("screenWindowWidth", "float", numbers([Float(1).bitPattern]))
+    if colors == .acescg {
+      // Both say which colours these are: programs from before OpenEXR 3.4 know only the first.
+      field("chromaticities", "chromaticities", numbers(colors.chromaticities.map { Float($0).bitPattern }))
+      field("colorInteropID", "string", Array(Colors.acescgName.utf8))
+    }
     let taken = Set(fields.map(\.name))
     for (name, text) in about.sorted(by: { $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }) {
       precondition(!name.isEmpty && !name.utf8.contains(0) && !taken.contains(Array(name.utf8)), "A text of the header cannot have this name.")
@@ -87,15 +103,21 @@ extension PictureFile {
     let chunks = atOnce((height + 15) / 16) { piece -> [UInt8] in
       let first = piece * 16, rows = min(16, height - first), size = rows * width * pixelBytes
       var raw = [UInt8](repeating: 0, count: size)
+      // Of the layers whose colours change, this piece's pixels in the file's own.
+      var turned = [Int: [SIMD4<Float>]]()
+      if colors != .rec709 {
+        for (index, layer) in layers.enumerated() where layer.isColor { turned[index] = layer.pixels[first * width..<(first + rows) * width].map(colors.turned) }
+      }
       raw.withUnsafeMutableBufferPointer { raw in
         // Where the channel begins in a row, in bytes for each pixel of the width.
         var before = 0
         for channel in inOrder {
           let number = channel.number, each = channel.isFine ? 4 : 2
-          layers[channel.layer].pixels.withUnsafeBufferPointer { pixels in
+          let own = turned[channel.layer], top = own == nil ? first : 0
+          (own ?? layers[channel.layer].pixels).withUnsafeBufferPointer { pixels in
             for row in 0..<rows {
               var at = (row * pixelBytes + before) * width
-              let line = (first + row) * width
+              let line = (top + row) * width
               if channel.isFine {
                 for x in 0..<width {
                   let bits = unsafe pixels[line + x][number].bitPattern
@@ -145,13 +167,13 @@ extension PictureFile {
       place += UInt64(8 + chunk.count)
     }
     for (i, chunk) in chunks.enumerated() {
-      file.append(contentsOf: numbers([UInt32(16 * i), UInt32(chunk.count)]))
+      file.append(contentsOf: numbers([UInt32(frame.top + 16 * i), UInt32(chunk.count)]))
       file.append(contentsOf: chunk)
     }
     return file
   }
 
-  /// The layers of an OpenEXR file and the texts in its header. Of files with one part in rows, not packed or packed as ZIP or ZIPS.
+  /// The layers of an OpenEXR file and the texts in its header, their colours in linear Rec. 709 whatever the file's are. Of files with one part in rows, not packed or packed as ZIP or ZIPS.
   public static func layers(_ file: Data) throws(Failure) -> (width: Int, height: Int, layers: [Layer], about: [String: String]) {
     let bytes = [UInt8](file)
     var cursor = EXRCursor(bytes: bytes, at: 0, end: bytes.count)
@@ -164,7 +186,7 @@ extension PictureFile {
     guard version & ~0x4ff == 0 else { throw Failure(whole: "This OpenEXR file has a kind of content that is not read.") }
 
     var about = [String: String]()
-    var list: Range<Int>?, packing: Range<Int>?, window: Range<Int>?
+    var list: Range<Int>?, packing: Range<Int>?, window: Range<Int>?, chromaticities: Range<Int>?
     while true {
       let name = try cursor.name()
       if name.isEmpty { break }
@@ -174,6 +196,7 @@ extension PictureFile {
       case "channels": list = value
       case "compression": packing = value
       case "dataWindow": window = value
+      case "chromaticities": chromaticities = value
       default: break
       }
       if type.elementsEqual("string".utf8) { about[String(decoding: name, as: UTF8.self)] = String(decoding: bytes[value], as: UTF8.self) }
@@ -194,7 +217,27 @@ extension PictureFile {
     var corner = [Int]()
     for _ in 0..<4 { corner.append(Int(Int32(bitPattern: try corners.number()))) }
     let top = corner[1], width = corner[2] - corner[0] + 1, height = corner[3] - top + 1
-    guard (1...8192).contains(width), (1...8192).contains(height) else { throw Failure(whole: "This OpenEXR file has a picture of a size that is not read.") }
+    guard (1...32768).contains(width), (1...32768).contains(height), width * height <= 1 << 27 else { throw Failure(whole: "This OpenEXR file has a picture of a size that is not read.") }
+
+    // How its colours are turned back to those of a display. Nil when they are these already.
+    var turn: ColorTurn?
+    let usual = Colors.rec709.chromaticities
+    var told: [Double]?
+    if let chromaticities {
+      guard chromaticities.count == 32 else { throw Failure(whole: "This OpenEXR file says what its colours are in a way that makes no sense.") }
+      var values = EXRCursor(bytes: bytes, at: chromaticities.lowerBound, end: chromaticities.upperBound)
+      told = try (0..<8).map { _ throws(Failure) in Double(Float(bitPattern: try values.number())) }
+    } else if about["colorInteropID"] == Colors.acescgName {
+      told = Colors.acescg.chromaticities
+    }
+    if let told, !zip(told, usual).allSatisfy({ abs($0 - $1) <= 0.001 }) {
+      guard let back = ColorTurn(from: told, to: usual) else { throw Failure(whole: "This OpenEXR file says what its colours are in a way that makes no sense.") }
+      turn = back
+    }
+    // It says how the file holds them, and not how they are given out.
+    if about["colorInteropID"] == Colors.acescgName { about["colorInteropID"] = nil }
+    // What the masks are called, whose numbers are no colours.
+    let masks = about.filter { $0.key.hasPrefix("cryptomatte/") && $0.key.hasSuffix("/name") }.map(\.value)
 
     var found = [EXRChannel]()
     var seen = Set<String>()
@@ -245,6 +288,7 @@ extension PictureFile {
     guard rows.count == count else { throw Failure(whole: "This OpenEXR file has a piece that cannot be unpacked.") }
 
     let layers = grouped(channels).map { group in
+      let isColor = group.letters.hasPrefix("RGB") && !masks.contains { group.name.hasPrefix($0) }, back = isColor ? turn : nil
       let pixels = unsafe [SIMD4<Float>](unsafeUninitializedCapacity: width * height) { buffer, filled in
         nonisolated(unsafe) let out = unsafe buffer
         DispatchQueue.concurrentPerform(iterations: count) { piece in
@@ -268,12 +312,13 @@ extension PictureFile {
                   }
                 }
               }
+              if let back { for x in 0..<width { unsafe out[line + x] = back(out[line + x]) } }
             }
           }
         }
         filled = width * height
       }
-      return Layer(group.name, channels: group.letters, isFine: group.channels.contains { channels[$0].type != 1 }, pixels)
+      return Layer(group.name, channels: group.letters, isFine: group.channels.contains { channels[$0].type != 1 }, pixels, isColor: isColor)
     }
     return (width, height, layers, about)
   }
