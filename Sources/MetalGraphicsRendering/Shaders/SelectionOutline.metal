@@ -113,3 +113,15 @@ kernel void selectionOutline(
     return;
   }
 }
+
+// A picture that somebody else drew (`ScenePicture`), stretched to the frame, under the outline.
+kernel void scenePicture(
+  texture2d<float> picture [[texture(1)]],
+  texture2d<float, access::write> color [[texture(0)]],
+  uint2 xy [[thread_position_in_grid]]
+) {
+  uint2 size = uint2(color.get_width(), color.get_height());
+  if (any(xy >= size)) return;
+  constexpr sampler linear(filter::linear, address::clamp_to_edge);
+  color.write(float4(picture.sample(linear, (float2(xy) + 0.5) / float2(size)).rgb, 1), xy);
+}
