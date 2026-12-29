@@ -89,6 +89,8 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
   /// Shared by live assembly editors and stored recipe validation.
   public static let maximumSourceBytes = 256 * 1024
   public let id: UUID
+  /// Another one for every definition that is made, so that what was worked out from one is not taken for another's.
+  public let revision = UUID()
   public let source: String
   public let recipe: Assembly
   public let controls: [RigControl]
@@ -771,6 +773,8 @@ public final class AssemblyPose {
         material: part.materialID.flatMap { instance.materials?[$0] } ?? part.material)
       child.mesh = part.mesh
       child.body = SceneBody(root: root.id, link: part.parent)
+      // One assembly has one number: a car whose paint varies has one colour.
+      child.family = Variation.salt(root.id)
       objects.append(child)
     }
     if run != nil, let build = definition.machine, build.model.chassis != nil {

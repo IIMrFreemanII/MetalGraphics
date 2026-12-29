@@ -20,18 +20,36 @@ public struct GeometryFrame: Equatable, Sendable {
   var key: String { "\(scale) \(turn.vector)" }
 }
 
+/// What a step that copies has to know of a thing: the box around it, about its own place, at its size and turned as it stands; and how many things one copy shows, with those
+/// that stand on it.
+public struct CopyExtent: Sendable {
+  public let low, high: SIMD3<Float>
+  public let things: Int
+  public init(low: SIMD3<Float>, high: SIMD3<Float>, things: Int = 1) {
+    (self.low, self.high, self.things) = (low, high, things)
+  }
+}
+
 /// Another object as it is copied: upright as it stands in the scene, and as large.
 public struct CopyModel {
   /// Another key for every other shape, size or turn. Where the object is does not matter.
   public let key: String
   /// How it is turned in the scene.
   public let turn: simd_quatf
-  /// Its shape at its size, turned like that, about its own place.
-  public let mesh: () throws -> PolyMesh
-  public init(key: String, turn: simd_quatf, mesh: @escaping () throws -> PolyMesh) {
+  public let extent: () throws -> CopyExtent
+  public init(key: String, turn: simd_quatf, extent: @escaping () throws -> CopyExtent) {
     self.key = key
     self.turn = turn
-    self.mesh = mesh
+    self.extent = extent
+  }
+  /// From its shape at its size, turned like that, about its own place.
+  public init(key: String, turn: simd_quatf, mesh: @escaping () throws -> PolyMesh) {
+    self.init(key: key, turn: turn, extent: {
+      let made = try mesh()
+      guard !made.isEmpty else { throw GeometryFault("There is nothing to copy: the object has no faces.") }
+      let box = made.bounds
+      return CopyExtent(low: box.min, high: box.max)
+    })
   }
 }
 
@@ -42,8 +60,8 @@ private struct CopyKind {
   let turn: simd_quatf
   /// The lowest point, and from there to the highest.
   let foot, height: Float
-  /// Groups of up to 64 triangles that the renderer looks at for each copy.
-  let cost: Int
+  /// How many things one copy shows, with those that stand on it.
+  let things: Int
 }
 
 /// The same number between 0 and 1 for the same copy and use, whatever else changes.
@@ -99,27 +117,26 @@ private struct CopyStand {
 
 extension OperationInput {
   static let mostCopies = 1_000_000
-  private static let mostCost = 8_000_000
 
   private func kinds() throws -> [CopyKind] {
     let shares = ["with": "share", "second": "secondShare", "third": "thirdShare"]
     var kinds = [CopyKind]()
     for setting in node.kind.others {
       guard let model = models[setting] else { continue }
-      let mesh = try model.mesh()
-      guard !mesh.isEmpty else { throw GeometryFault("There is nothing to copy: the object has no faces.") }
-      let box = mesh.bounds, triangles = mesh.corners.count - 2 * mesh.faceCount
+      let extent = try model.extent()
       let share = node.kind == .scatter ? double(shares[setting]!) : 1
-      if share > 0 { kinds.append(CopyKind(name: text(setting), share: share, turn: model.turn, foot: box.min.y, height: box.max.y - box.min.y, cost: (triangles + 63) / 64)) }
+      if share > 0 {
+        kinds.append(CopyKind(name: text(setting), share: share, turn: model.turn, foot: extent.low.y, height: extent.high.y - extent.low.y, things: extent.things))
+      }
     }
     guard !kinds.isEmpty else { throw GeometryFault(models.isEmpty ? "Choose the object to copy." : "Every share is 0.") }
     return kinds
   }
 
   private func finished(_ kinds: [CopyKind], _ places: [CopyPlaces]) throws -> [PlacedCopies] {
-    let cost = zip(kinds, places).reduce(0) { $0 + $1.0.cost * $1.1.count }
-    guard cost <= Self.mostCost else {
-      throw GeometryFault("That is too much to draw: \(places.reduce(0) { $0 + $1.count }.grouped) copies with about \((cost * 64).grouped) triangles. Take fewer, or a simpler object.")
+    let things = zip(kinds, places).reduce(0) { $0 + $1.0.things * $1.1.count }
+    guard things <= Self.mostCopies else {
+      throw GeometryFault("That would be \(things.grouped) things with those that stand on the copies; the most is \(Self.mostCopies.grouped).")
     }
     return zip(kinds, places).filter { !$0.1.isEmpty }.map { PlacedCopies(of: $0.name, places: $1) }
   }

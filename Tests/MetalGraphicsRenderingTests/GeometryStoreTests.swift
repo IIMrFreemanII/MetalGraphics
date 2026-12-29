@@ -87,6 +87,37 @@ final class GeometryStoreTests: XCTestCase {
     XCTAssertEqual(gpu.store.parts.made, 3)
   }
 
+  /// Whatever cannot be drawn is not worked out again for every picture: that would keep its thread busy for good.
+  func testWhatCannotBeMadeIsNotTriedAgain() throws {
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    try XCTSkipUnless(device.supportsFamily(.metal4) && device.supportsRaytracingFromRender)
+    let gpu = try SceneGPU(device: device), ready = DispatchSemaphore(value: 0), camera = OrbitCamera(target: .zero)
+    var big = try grid(400, 0.01), scene = RenderScene(objects: [try grid(8, 0.1)])
+    big.deformation = VertexMotion(weights: [], matrices: [])
+    var options = SceneDrawOptions(grid: false)
+    options.studio.mode = .realtime
+    func draw() throws { _ = try gpu.render(scene: scene, camera: camera, selected: nil, options: options, pixelSize: [32, 32]) }
+    scene.objects.append(big)
+    for _ in 0..<3 { XCTAssertThrowsError(try draw()) }
+    XCTAssertEqual(gpu.geometryFailures, 1)
+    // Made aside it is the same: the picture says why, and nothing starts again.
+    gpu.onGeometryReady = { ready.signal() }
+    XCTAssertTrue(gpu.prepareGeometry(scene: scene))
+    scene.objects[1].mesh = try grid(401, 0.01).mesh
+    XCTAssertFalse(gpu.prepareGeometry(scene: scene))
+    XCTAssertEqual(ready.wait(timeout: .now() + 20), .success)
+    for _ in 0..<3 {
+      XCTAssertTrue(gpu.prepareGeometry(scene: scene))
+      XCTAssertThrowsError(try draw())
+      XCTAssertFalse(gpu.isPreparingGeometry)
+    }
+    XCTAssertEqual(gpu.geometryFailures, 2)
+    scene.objects.removeLast()
+    XCTAssertTrue(gpu.prepareGeometry(scene: scene))
+    try draw()
+    XCTAssertEqual(gpu.geometryFailures, 2)
+  }
+
   /// What is drawn after a change is what a renderer that never saw the scene before draws.
   func testThePictureAfterAChange() throws {
     let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())

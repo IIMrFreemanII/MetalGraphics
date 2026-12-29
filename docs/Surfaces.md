@@ -71,7 +71,7 @@ mesh's texture coordinates say, as an imported model has it. All of these are mu
 
 ## Another look for each copy
 
-A node `varied` (`MaterialGraph.Node.Kind.varied`) is a number 0...1 that is another one for each copy, object or part, so that no two of a hundred thousand pebbles look alike. `SceneObject.variedNumbers` says which numbers an object has,
+A node `varied` (`MaterialGraph.Node.Kind.varied`) is a number 0...1 that is another one for each copy or object, so that no two of a hundred thousand pebbles look alike. The parts of an assembly share theirs: a car that is copied has one colour, and the next one another. `SceneObject.variedNumbers` says which numbers an object has,
 one for each of its copies or one for itself. A number stays with its copy: more copies, a larger distance, undo, saving and opening, or baking the copies leave those of the others as they are. That is because a copy is called by what
 made it, not by its order: by the try of **Scatter**, or by the point, edge or face of **Copy** (`CopyPlaces.names`). An `array` step makes one mesh, so it has one number; build a wall of bricks with **Copy** on points.
 
