@@ -155,6 +155,8 @@ struct ReliefPlan {
   private(set) var nearby = [ReliefNear]()
   /// One for each seed of a surface that bends; none for one that does not.
   private(set) var bends = [ReliefBend]()
+  /// Between which two others each of the last seeds lies, halfway: those that are no points of the mesh.
+  private(set) var halves = [SIMD2<UInt32>]()
   private(set) var points = 0
   private(set) var faces = 0
 
@@ -403,6 +405,7 @@ struct ReliefPlan {
             mid[k] = UInt32(seeds.count)
             halves[key] = mid[k]
             seeds.append(new)
+            self.halves.append([a, b])
             if !bends.isEmpty { bends.append(ReliefBend(between: bends[Int(a)], bends[Int(b)])) }
             place.append(middle[Int(ids[k])])
           }

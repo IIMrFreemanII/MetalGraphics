@@ -80,6 +80,8 @@ scene.lights.append(lamp)
   (`LampBeam(ies:name:)`). Only the shape counts: the brightest direction gives `intensity`, and `spotAngle` does not count. In the lamp's own frame x is its left, y up and z where it shines. The angles of a type C file count
   away from that axis, and round it from the lamp's left (0) towards its top (90). Files of types A and B are turned into the same.
 - **Pictures.** `picture` is a slide before a spot, over all of its cone, or what an area or a disc shows. White lets all light through.
+- **Edges.** A spot without a `profile` fades from the edge of its cone inwards, over `softness` of it: 0.2 (`usualSoftness`) when it is nil, 0 for an edge that ends at once. `cone` has the cosines of both ends. A scene with a
+  `softness` is saved with version 19. The cone goes out from the middle of the lamp, however large its `radius` is: others blur the rim by the size of the lamp.
 - **Shaping.** `doors` (`BarnDoors`) are four leaves that cut the beam of any lamp but a sun. `spread` (1 to 180 degrees) narrows an area or a disc, as a grid does. `roll` turns a lamp round its direction, clockwise seen from behind.
 - **On things.** `mount` (`LampMount`) puts a lamp on an object or on a part of an assembly. It goes with that, and there is one more for each copy of it. A part has its `size` in its space, so a position on it is scaled
   by that. `lampPlaces()` says where every lamp stands in a posed scene, and `seated(_:on:)` gives a lamp's numbers for taking it on or off a thing without moving it.

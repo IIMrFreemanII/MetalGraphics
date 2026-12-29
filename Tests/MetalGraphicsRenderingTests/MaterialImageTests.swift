@@ -376,25 +376,34 @@ final class MaterialImageTests: XCTestCase {
   func testATiltLeansTheSurface() throws {
     let stage = try SurfaceStage()
     stage.camera = OrbitCamera(target: .zero, distance: 2.2, yaw: 0, pitch: 0)
-    func shade(_ tilt: SIMD2<Float>, _ light: SIMD3<Float>, lay: PatternLay) throws -> Float {
+    /// Without a `lay` the picture is the material's map.
+    func shade(_ tilt: SIMD2<Float>, _ light: SIMD3<Float>, lay: PatternLay?, _ mode: StudioMode = .realtime) throws -> Float {
       let up = (1 - simd_length_squared(tilt)).squareRoot(), c = (SIMD3(tilt.x, tilt.y, up) + 1) / 2
       let image = try SceneImage(file: Self.file(16, 16) { Self.fill($0, c, .init(x: 0, y: 0, width: 16, height: 16)) }, as: .normal)
       var g = SurfaceWriter()
       var finish = SurfaceFinish(color: [0.6, 0.6, 0.6], roughness: 0.9)
-      finish.graph = g.graph(["baseColor": g.color([0.6, 0.6, 0.6]), "roughness": g.number(0.9), "metallic": g.number(0), "normal": g.image(image, lay: lay, axis: [0, 0, 1])])
+      if let lay {
+        finish.graph = g.graph(["baseColor": g.color([0.6, 0.6, 0.6]), "roughness": g.number(0.9), "metallic": g.number(0), "normal": g.image(image, lay: lay, axis: [0, 0, 1])])
+      }
       let square = try SceneMesh(
         positions: [[-0.5, -0.5, 0], [0.5, -0.5, 0], [0.5, 0.5, 0], [-0.5, 0.5, 0]], normals: Array(repeating: [0, 0, 1], count: 4),
         uv: [[0, 1], [1, 1], [1, 0], [0, 0]], indices: [0, 1, 2, 0, 2, 3])
-      var scene = try front(SceneMaterial(finish), mesh: square)
+      var material = try SceneMaterial(finish)
+      if lay == nil { material.normalMap = image }
+      var scene = try front(material, mesh: square)
       scene.lights = [SceneLight(kind: .directional, direction: light, intensity: 2, castsShadows: false)]
-      return try stage.picture(scene).mean(90..<110, 70..<90).y
+      return try stage.picture(scene, mode).mean(90..<110, 70..<90).y
     }
-    for lay in [PatternLay.sides, .flat, .mapped] {
-      let flat = try shade(.zero, [1, 0, 1], lay: lay)
-      XCTAssertGreaterThan(try shade([0.5, 0], [1, 0, 1], lay: lay), flat + 0.015, "\(lay): red leans to the right")
-      XCTAssertLessThan(try shade([-0.5, 0], [1, 0, 1], lay: lay), flat - 0.015, "\(lay)")
-      XCTAssertGreaterThan(try shade([0, 0.5], [0, 1, 1], lay: lay), flat + 0.015, "\(lay): green leans up")
-      XCTAssertLessThan(try shade([0, -0.5], [0, 1, 1], lay: lay), flat - 0.015, "\(lay)")
+    for lay in [PatternLay.sides, .flat, .mapped, nil] {
+      let flat = try shade(.zero, [1, 0, 1], lay: lay), way = lay.map { "\($0)" } ?? "as a map"
+      XCTAssertGreaterThan(try shade([0.5, 0], [1, 0, 1], lay: lay), flat + 0.015, "\(way): red leans to the right")
+      XCTAssertLessThan(try shade([-0.5, 0], [1, 0, 1], lay: lay), flat - 0.015, "\(way)")
+      XCTAssertGreaterThan(try shade([0, 0.5], [0, 1, 1], lay: lay), flat + 0.015, "\(way): green leans up")
+      XCTAssertLessThan(try shade([0, -0.5], [0, 1, 1], lay: lay), flat - 0.015, "\(way)")
+    }
+    // Rays find the same.
+    for tilt in [[0.3, 0.5], [-0.4, -0.2]] as [SIMD2<Float>] {
+      XCTAssertEqual(try shade(tilt, [0, 1, 1], lay: nil, .pathTraced), try shade(tilt, [0, 1, 1], lay: .mapped, .pathTraced), accuracy: 0.004)
     }
   }
 

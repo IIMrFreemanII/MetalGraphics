@@ -39,15 +39,17 @@ extension MaterialGraph {
   /// Whether a node feeds the opacity.
   public var feedsOpacity: Bool { feeds { $0.name == "opacity" } }
   private func feeds(_ isOne: (SurfaceLayers.Socket) -> Bool) -> Bool { nodes.contains { $0.kind.isSurface && $0.inputs.keys.contains { SurfaceLayers.named[$0].map(isOne) == true } } }
-  /// The same graph for Metal, which draws neither them, nor a look of its own on each copy, nor patches: there a `varied` node is 0.5.
+  /// The same graph for Metal, which draws neither them, nor a look of its own on each copy, nor patches, nor what points of a mesh have besides a place: there a `varied` node is 0.5 and a `painted` one its own colour.
   var withoutLayers: MaterialGraph {
-    guard feedsLayers || nodes.contains(where: { $0.kind == .varied || $0.settings?["patches"] != nil }) else { return self }
+    guard feedsLayers || nodes.contains(where: { $0.kind == .varied || $0.kind == .painted || $0.settings?["patches"] != nil || $0.settings?["second"] != nil }) else { return self }
     var next = self
     for i in next.nodes.indices {
       let node = next.nodes[i]
       if node.kind == .varied { next.nodes[i] = .init(node.id, .value, value: [0.5, 0, 0], label: node.label) }
+      if node.kind == .painted { next.nodes[i] = .init(node.id, .color, value: node.value, label: node.label) }
       if node.kind.isSurface { next.nodes[i].inputs = node.inputs.filter { SurfaceLayers.named[$0.key] == nil } }
       next.nodes[i].settings?["patches"] = nil
+      next.nodes[i].settings?["second"] = nil
     }
     return next
   }
@@ -59,6 +61,9 @@ extension SceneMaterial {
   public var isVaried: Bool { graph?.isVaried == true }
   /// Whether a picture of it lies in patches.
   public var isPatched: Bool { graph?.isPatched == true }
+  /// Whether it shows the colours at the points of a mesh, and whether a picture of it lies by the mesh's second texture coordinates.
+  public var isPainted: Bool { graph?.isPainted == true }
+  public var isSecond: Bool { graph?.isSecond == true }
   private var isGlass: Bool { (transmission ?? 0) > 0 || graph?.nodes.contains { $0.kind == .glass || $0.kind.isSurface && $0.inputs["transmission"] != nil } == true }
   /// Whether its glass has a depth, a rank or no thickness, or parts colours.
   public var fillsGlass: Bool { isGlass && layers?.fillsGlass == true }
