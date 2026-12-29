@@ -215,6 +215,61 @@ public enum Solids {
     }, radius: wire, sides: sides)
   }
 
+  /// A bar about z with a metric thread, right-handed as nearly all are, that runs out at both ends within a turn. An M12 for wheels has a `radius` of 6 mm and a `pitch` of 1.5 mm.
+  public static func screw(radius: Float, pitch: Float, from low: Float, to high: Float, sides: Int = 16) -> PolygonSurface {
+    // As ISO 68-1 has it: 60° between two flanks, an eighth of the pitch flat at the crest, and as deep as a bolt's.
+    let deep = 0.6134 * pitch, core = radius - deep, crest = pitch / 16, foot = crest + deep * tan(.pi / 6), edge = min(deep / 2, (high - low) / 4)
+    let profile: [(out: Float, up: Float)] = [(0, -foot), (1, -crest), (1, crest), (0, foot)], bottom = low + edge, top = high - edge
+    let turns = Int(((top - bottom) / pitch).rounded(.up)) + 3, rows = profile.count * turns
+    // Every column goes from below the thread to above it, a little higher than the one before. What is beyond an end lies on its rim, and is one point with it at last.
+    var points = (0..<sides).flatMap { j -> [SIMD3<Float>] in
+      let a = Float(j) / Float(sides) * 2 * .pi
+      return (0..<rows).map { row in
+        let one = profile[row % profile.count], z = bottom + pitch * (Float(row / profile.count - 1) + Float(j) / Float(sides)) + one.up
+        let r = core + deep * one.out * min(max(min(z - bottom, top - z) / pitch, 0), 1)
+        return [r * cos(a), r * sin(a), min(max(z, bottom), top)]
+      }
+    }
+    // Once around it is a turn higher.
+    func at(_ j: Int, _ row: Int) -> Int { j < sides ? j * rows + row : row + profile.count }
+    var faces = (0..<sides).flatMap { j in
+      (0..<(j + 1 < sides ? rows : rows - profile.count) - 1).map { [at(j, $0), at(j + 1, $0), at(j + 1, $0 + 1), at(j, $0 + 1)] }
+    }
+    for (z, row, isTop) in [(low, 0, false), (high, rows - 1, true)] {
+      let first = points.count, rim = (0..<sides).map { first + $0 }
+      points += (0..<sides).map { j in
+        let a = Float(j) / Float(sides) * 2 * .pi
+        return [(core - edge) * cos(a), (core - edge) * sin(a), z]
+      }
+      for j in 0..<sides {
+        let k = (j + 1) % sides, face = [rim[j], rim[k], at(k, row), at(j, row)]
+        faces.append(isTop ? face.reversed() : face)
+      }
+      faces.append(isTop ? rim : rim.reversed())
+    }
+    return clean(PolygonSurface(points: points, primitives: faces), within: pitch * 1e-4)
+  }
+  /// A hexagon nut about z: its upper corners cut off by a cone, as they are turned, so that each of its sides ends in an arc. `across` is what a spanner measures.
+  public static func nut(across: Float, bore: Float, from low: Float, to high: Float) -> PolygonSurface {
+    let half = across / 2, rim = half * 0.95, sink = (rim - bore) * 0.15, count = 24
+    /// Around it with four points to a side: so far out, and so high.
+    func ring(_ place: (_ side: Float) -> (Float, Float)) -> [SIMD3<Float>] {
+      (0..<count).map { i in
+        let a = Float(i) / Float(count) * 2 * .pi, (r, z) = place(half / cos(Float((i + 2) % 4 - 2) * .pi / 12))
+        return [r * cos(a), r * sin(a), z]
+      }
+    }
+    let rings = [
+      ring { ($0, low) }, ring { ($0, high - ($0 - rim) * tan(.pi / 6)) }, ring { _ in (rim, high) }, ring { _ in (bore + sink, high) }, ring { _ in (bore, high - sink) }, ring { _ in (bore, low) },
+    ]
+    return PolygonSurface(points: rings.flatMap(\.self), primitives: rings.indices.flatMap { r in
+      (0..<count).map { i in
+        let next = (r + 1) % rings.count, j = (i + 1) % count
+        return [r * count + i, r * count + j, next * count + j, next * count + i]
+      }
+    })
+  }
+
   /// A closed solid cut through by a plane: what is left behind it, open where it was cut, and the cut face by itself.
   /// `normal` points to the side that is taken away. Its faces must be convex.
   public static func cut(_ s: PolygonSurface, at point: SIMD3<Float>, normal: SIMD3<Float>) -> (rest: PolygonSurface, face: PolygonSurface) {

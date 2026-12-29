@@ -24,6 +24,9 @@ public struct StudioSettings: Equatable, Sendable {
   public var quality: StudioQuality = .final
   /// Nil is what the renderer usually has for that quality.
   public var surfaces: StudioSurfaces?
+  /// Whether what stands for something round is as round as the picture shows it, however few triangles it is made of. Nil is what the renderer usually has for that quality: Metal draws the
+  /// triangles.
+  public var round: Bool?
   public var samples = 32
   /// A still is done before it has all its samples when none of its pixels is further off than that, in steps of 256 as a display shows them. Metal draws all of them.
   public var noise: Float?

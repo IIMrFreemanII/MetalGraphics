@@ -94,6 +94,40 @@ final class MachineRecipeTests: XCTestCase {
     }
   }
 
+  /// A thread climbs by its pitch with every turn, to the right, and a nut's sides end in arcs.
+  func testScrewsAndNuts() throws {
+    let radius: Float = 0.006, pitch: Float = 0.0015, deep = 0.6134 * pitch
+    let screw = Solids.screw(radius: radius, pitch: pitch, from: 0.001, to: 0.021, sides: 24)
+    XCTAssertTrue(try screw.halfEdges().allSatisfy { $0.twin != nil })
+    let reach = screw.points.map { simd_length(SIMD2($0.x, $0.y)) }
+    XCTAssertEqual(try XCTUnwrap(reach.max()), radius, accuracy: 1e-6)
+    XCTAssertEqual(screw.points.map(\.z).min(), 0.001)
+    XCTAssertEqual(screw.points.map(\.z).max(), 0.021)
+    // Away from its ends all points of the crest are on one line that winds up.
+    let crest = zip(screw.points, reach).filter { $1 > radius - 1e-6 && $0.z > 0.004 && $0.z < 0.018 }.map(\.0)
+    XCTAssertGreaterThan(crest.count, 24 * 2 * 8)
+    let first = try XCTUnwrap(crest.min { $0.z < $1.z })
+    func up(_ p: SIMD3<Float>) -> Float { p.z / pitch - atan2(p.y, p.x) / (2 * .pi) }
+    for p in crest {
+      // The crest is an eighth of the pitch wide.
+      let off = up(p) - up(first), rest = off - off.rounded(.down)
+      XCTAssertTrue(min(abs(rest), abs(rest - 1), abs(rest - 0.125)) < 1e-2, "\(rest)")
+    }
+    // Of the ring between crest and foot 46 % are steel, and none where the thread begins and ends. All around has 24 sides.
+    let core = Double(radius - deep), ring = Double(radius * radius) - core * core, volume = Self.volume(try SurfaceModel(screw).geometry(creaseAngle: 25).mesh())
+    XCTAssertEqual(volume, 12 * sin(.pi / 12) * (core * core * 0.02 + ring * 0.46 * (0.02 - Double(pitch))), accuracy: volume * 0.01)
+
+    let nut = Solids.nut(across: 0.019, bore: 0.006, from: 0, to: 0.01)
+    XCTAssertTrue(try nut.halfEdges().allSatisfy { $0.twin != nil })
+    let hexagon = 0.019 * 0.019 * 3.0.squareRoot() / 2 - .pi * 36e-6, solid = Self.volume(try SurfaceModel(nut).geometry(creaseAngle: 25).mesh())
+    XCTAssertEqual(solid, hexagon * 0.01, accuracy: hexagon * 0.01 * 0.03)
+    // The edge of a side is the lowest at its corners.
+    let edge = nut.points[24..<48], corner = try XCTUnwrap(edge.map(\.z).min())
+    XCTAssertEqual(edge.count { abs($0.z - corner) < 1e-7 }, 6)
+    XCTAssertEqual(edge.count { simd_length(SIMD2($0.x, $0.y)) < 0.0095 * 1.0001 }, 6)
+    XCTAssertTrue(edge.allSatisfy { $0.z < 0.01 })
+  }
+
   func testPipesAreClosed() throws {
     let pipe = Solids.bar([[0, 0, 0], [0.02, 0, 0], [0.04, 0.01, 0]], radius: 0.005, bore: 0.004, sides: 64)
     XCTAssertTrue(try pipe.halfEdges().allSatisfy { $0.twin != nil })
