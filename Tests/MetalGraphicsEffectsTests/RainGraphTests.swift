@@ -39,7 +39,7 @@ final class RainGraphTests: XCTestCase {
     try graph.disconnect(.init("rain", "look"), .init("output", "looks"))
     XCTAssertTrue(graph.showsNothing)
     assertThrows("Nothing leads to \"Output\".") { _ = try graph.rainfall() }
-    assertThrows("An effect has one Air, Water or Rain node.") { try graph.add(.air) }
+    assertThrows("An effect has one Air, Water, Rain, Cloud or Cloud File node.") { try graph.add(.air) }
     assertThrows("\"Rain\" takes 0.1 to 200 mm/h.") { try graph.set("rain", "rate", .number(500)) }
   }
 

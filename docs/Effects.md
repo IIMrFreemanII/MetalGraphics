@@ -4,7 +4,7 @@ Smoke that flows as air does: it rises where it is warm, drifts with the wind, c
 fuel, as tall, as hot and as restless as measured fires are, and that lights what is around it. Wood that catches fire from it, chars, glows,
 throws embers and burns down to coals. Fireballs as wide and as long as measured ones, and sparks that fall and bounce. Air that goes along with a car, for the smoke of its
 tyres, the flames at its exhaust and the dust behind it. Water that pours, splashes, foams, comes to rest, carries things and puts out fires. Rain that wets what it falls on,
-gathers in puddles, and is thrown up by wheels.
+gathers in puddles, and is thrown up by wheels. Clouds and fog made of noise, and clouds that other programs wrote.
 `MetalGraphicsEffects` works out the air and the water on the GPU and holds how an effect is made; it draws nothing.
 `MetalGraphicsRendering` shows smoke, flames, water and rain, `MetalGraphicsSound` gives fire its roar and water its bubbles (`docs/Sound.md`). The plan,
 its reasons and first measurements: `docs/EffectsPlan.md` in the Renderer.
@@ -38,7 +38,7 @@ scene.smoke = [SceneSmoke(id: id, volume: try air.volume(), look: recipe.look)]
 - `RenderScene.smoke` lives only while the app runs. A scene file holds the graph instead, in `SceneObject.effect`
   (file version 6). Such an object is not drawn itself, and clicks go through it. `SceneObject.air` (version 9) marks an object that burns, or that air
   flows around or not; what an app makes of it is its own.
-- At most 8 volumes are drawn at once.
+- At most 8 volumes are drawn at once with Metal. The path tracer on NVIDIA GPUs has 64.
 
 ## Along a timeline
 
@@ -261,6 +261,32 @@ scene.wetness = SceneWetness(tops: tops, depths: track.depths, film: track.film(
 - It sounds through a `WaterVoice` as other drops do.
 - **Room for the drops** is laid out once, for some 32,000 of them, so that a picture with more or fewer does not lay out the scene again. Call `SceneGPU.prepareGeometry(scene:hidden:)` with what is hidden, as it will be drawn.
 
+## Clouds and fog
+
+```swift
+let recipe = try EffectGraph.cloud.clouded()                        // or .fog, or .cloud(file: "/clouds/heap.vdb")
+if case .made(let form) = recipe.source {
+  let cloud = try form.bricks(at: seconds).placed(object.transform.matrix)
+  scene.smoke = [SceneSmoke(id: id, volume: try AirVolume(cloud, on: device), look: recipe.look)]
+}
+let file = try VDBFile(url)                                         // what other programs write
+let (heap, halvings) = try file.cloud("density")
+```
+
+- **`CloudBricks`** is a cloud as numbers, in blocks of 32 cells a side (`block`) of which only those are kept that hold anything, at most 3,840 (`most`). `AirVolume(_:on:)` lays them out as the air's own picture, so all that
+  shows smoke shows clouds. `placed(_:)` puts it where an object stands: moved or evenly scaled its numbers stay as they are, turned or stretched it is sampled anew.
+- **`CloudForm`** is a ball or a box filled with billows: rounded cells of noise in up to ten sizes, each half as large as the one before. `bricks(at:)` works it out on the processor, a row of bricks on each core. The same numbers
+  give the same cloud. With a `pace` its bulges come and go, with a `drift` the wind draws them through its shape, and `moves` says whether it is another one at another time.
+- **`VDBFile`** reads files of OpenVDB, versions 222 to 225, with a reader of its own: grids of floats and half floats in the usual tree (5, 4, 3), plain, zipped or packed with Blosc's LZ4. `grids` says what is in a file, and
+  `cloud(_:up:most:)` gives one as bricks, `halvings` times at half its fineness if it would have too many. It gives up with a reason on anything else. It copies the numbers as half floats, so within 1/2,048 of what
+  the file says, and exactly those that the file has as half floats. Up is z in files that Blender wrote and y in others, or as told.
+- **`CloudFiles`** is one file, or the row of numbered ones that show one after the other, so many a second.
+- **The nodes** are **Cloud** and **Cloud File**, both with a **Smoke** look after them. `isCloud` tells such a graph from air, water and rain, and `clouded()` is what it comes to. A scene with one is saved with version 18.
+- How thick a cloud is, is a length: `distance` is how far one can see in it (what is left of light after that is a fiftieth), as with `StudioWorld.mist`.
+
+Read in a debug build on an M4 Max, a cloud of 300 x 300 x 300 cells with 11.5 million in use takes 0.013 s (half floats, 21 MB) to 0.020 s (floats, 40 MB). At 1,000 places it differed from OpenVDB's own numbers by at most
+1.2 millionths of the largest value for half floats, and by 1/3,000 of the value for floats.
+
 ## The picture
 
 `Shaders/Volume.h`, `SceneSmoke`. Smoke shades itself and other things, and others shade it. A gram of soot takes away
@@ -464,9 +490,14 @@ Of rain:
 - The path tracer's drops throw no shadow, and mirrors show none in the viewport.
 - How much of the spray floats as mist, a tenth from 80 km/h on, is chosen and not measured.
 
+Of clouds:
+
+- Only how thick a cloud is, is read from a file. Its temperature, flames and speed are left out.
+- What Metal draws gives a way of light the sky's light after 256 meetings, so the shadows of a cloud that is many times thicker than its `distance` are lighter than they should be.
+
 ## Tests
 
-`MetalGraphicsEffectsTests` (`AirSolverTests` and `FireTests` for the tables above, `AirVolumeTests`, `AirMomentTests` for whole airs and an open shutter, `AirFollowTests` for a box that goes along, settling and rest,
+`MetalGraphicsEffectsTests` (`CloudBricksTests`, `CloudGraphTests` and `VDBFileTests` for clouds, whose files `Tools/cloud-files.py` writes with Blender's OpenVDB, `AirSolverTests` and `FireTests` for the tables above, `AirVolumeTests`, `AirMomentTests` for whole airs and an open shutter, `AirFollowTests` for a box that goes along, settling and rest,
 `EffectTrackTests` and `EffectStoreTests` for what is kept, `EffectGraphTests`, `BurningTests` for what burns, `ExplosionTests` for fireballs and sparks,
 `WaterTests` for the table above, `WaterSurfaceTests`, `WaterSprayTests`, `VesselTests`, `WaterTrackTests` and `WaterGraphTests`, and `WaterTimeTests`, which runs alone,
 `WetFireTests` for water on fire, `RainFallTests`, `ThinWaterTests`, `WheelSprayTests` and `RainGraphTests` for rain),

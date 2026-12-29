@@ -120,6 +120,7 @@ extension EffectGraph {
     try validate()
     guard !isWater else { throw EffectError("This effect is water, and has no air.") }
     guard !isRain else { throw EffectError("This effect is rain, and has no air.") }
+    guard !isCloud else { throw EffectError("This effect is a cloud, and has no air of its own.") }
     let looks = looks
     let smoke = looks.first { $0.kind == .smokeLook }, fire = looks.first { $0.kind == .fireLook }, embers = looks.first { $0.kind == .embers }
     let sparks = looks.first { $0.kind == .sparks }

@@ -13,6 +13,8 @@ extension SurfaceLayers {
   /// Whether it says anything of what is in glass, or of holes.
   var fillsGlass: Bool { ["transmissionDepth", "dispersion", "rank"].contains { value(of: $0).x > 0 } || isThin }
   var hasHoles: Bool { value(of: "opacity").x < 1 }
+  /// Whether glass throws light about inside. A sheet has no inside.
+  var isCloudy: Bool { value(of: "scatterDepth").x > 0 && value(of: "scatterColor").max() > 0 && !isThin }
 
   /// Rows at the end of a material's program. Colours are linear light there.
   var rows: [MaterialStep] {
@@ -57,8 +59,11 @@ extension SceneMaterial {
   public var isVaried: Bool { graph?.isVaried == true }
   /// Whether a picture of it lies in patches.
   public var isPatched: Bool { graph?.isPatched == true }
+  private var isGlass: Bool { (transmission ?? 0) > 0 || graph?.nodes.contains { $0.kind == .glass || $0.kind.isSurface && $0.inputs["transmission"] != nil } == true }
   /// Whether its glass has a depth, a rank or no thickness, or parts colours.
-  public var fillsGlass: Bool { ((transmission ?? 0) > 0 || graph?.nodes.contains { $0.kind == .glass || $0.kind.isSurface && $0.inputs["transmission"] != nil } == true) && layers?.fillsGlass == true }
+  public var fillsGlass: Bool { isGlass && layers?.fillsGlass == true }
+  /// Whether it is glass or a liquid that throws light about inside, as milk does.
+  public var isCloudy: Bool { isGlass && layers?.isCloudy == true }
   /// Whether some of it is not there.
   public var hasHoles: Bool { opacityMap != nil || layers?.hasHoles == true || graph?.feedsOpacity == true }
 }

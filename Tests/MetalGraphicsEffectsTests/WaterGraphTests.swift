@@ -81,8 +81,8 @@ final class WaterGraphTests: XCTestCase {
 
   func testAirAndWaterDoNotMix() throws {
     var graph = EffectGraph.tank
-    assertThrows("An effect has one Air, Water or Rain node.") { try graph.add(.air) }
-    assertThrows("An effect has one Air, Water or Rain node.") { try EffectGraph(nodes: graph.nodes.filter { $0.kind != .water }).validate() }
+    assertThrows("An effect has one Air, Water, Rain, Cloud or Cloud File node.") { try graph.add(.air) }
+    assertThrows("An effect has one Air, Water, Rain, Cloud or Cloud File node.") { try EffectGraph(nodes: graph.nodes.filter { $0.kind != .water }).validate() }
     assertThrows("\"Sources\" of \"Water\" takes a stream, not a source.") {
       try graph.add(.point)
       try graph.connect(.init("point", "out"), .init("water", "sources"))
@@ -94,7 +94,7 @@ final class WaterGraphTests: XCTestCase {
     let water = EffectNodeKind.allCases.filter { $0.fits(.water) }, air = EffectNodeKind.allCases.filter { $0.fits(.air) }
     XCTAssertEqual(water, [.wind, .objects, .output, .tap, .filled, .water, .spray, .waterLook])
     XCTAssertEqual(Set(water).intersection(air), [.wind, .objects, .output])
-    XCTAssertEqual(Set(water).union(air), Set(EffectNodeKind.allCases).subtracting([.rain]))
-    XCTAssertEqual(EffectNodeKind.kept, [.air, .water, .rain, .output])
+    XCTAssertEqual(Set(water).union(air), Set(EffectNodeKind.allCases).subtracting([.rain, .cloud, .cloudFile]))
+    XCTAssertEqual(EffectNodeKind.kept, [.air, .water, .rain, .cloud, .cloudFile, .output])
   }
 }

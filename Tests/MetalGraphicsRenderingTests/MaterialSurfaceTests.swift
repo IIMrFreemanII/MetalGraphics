@@ -162,9 +162,10 @@ final class MaterialSurfaceTests: XCTestCase {
     for preset in SurfacePreset.allCases {
       let finish = preset.finish(wear: 0.4, dust: 0.3)
       let material = try SceneMaterial(finish)
-      XCTAssertNotNil(SurfaceKey(material), preset.rawValue)
+      XCTAssertEqual(SurfaceKey(material) == nil, preset.isLiquid, preset.rawValue)
       let graph = try XCTUnwrap(material.graph)
-      XCTAssertEqual(Set(graph.controls.compactMap(\.label)), ["Color", preset.control.name, "Wear", "Dust"], preset.rawValue)
+      // Nothing rubs off a liquid, and no dust lies on it.
+      XCTAssertEqual(Set(graph.controls.compactMap(\.label)), Set(["Color", preset.control.name] + (preset.isLiquid ? [] : ["Wear", "Dust"])), preset.rawValue)
       XCTAssertEqual(try JSONDecoder().decode(SceneMaterial.self, from: JSONEncoder().encode(material)), material)
       XCTAssertEqual(try JSONDecoder().decode(SurfaceFinish.self, from: JSONEncoder().encode(finish)), finish)
       // The strongest settings still fit the shader.
