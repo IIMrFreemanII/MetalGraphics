@@ -17,6 +17,8 @@ constant float FAR=1e30f;
 constant uint NONE=0xffffffffu;
 constant uint LAST=31;            // the colour of the pairs that found none, which one thread solves
 constant uint PALE=63;            // no colour yet
+constant uint ROUNDS=2;           // how often a row goes over its points in a small step at most
+constant float EVEN=0.1f;         // the second time only when a push changed by more than this share of the strongest
 
 struct World {
   uint4 count;    // bodies, the first that stands for a group, planes, places in the table of cells (a power of two)
@@ -25,7 +27,7 @@ struct World {
   float4 soft;    // how much of an overlap goes in a second, the shares of the mass and of the last push; how fast things are pushed apart at most
   float4 loose;   // the same for joints
   float4 grid;    // the side of a cell of the middle size, 1 over it, and the length of a tick in seconds
-  uint4 pushes;   // how many bodies are pushed in this tick, and which tick of its piece this is
+  uint4 pushes;   // how many bodies are pushed in this tick, which tick of its piece this is, and how many small steps it has
 };
 // What is counted in a tick. All but the first begins at 0 every time.
 constant uint HALT=0;             // why nothing goes on: then the bodies and the rows that the tick began with are as they were

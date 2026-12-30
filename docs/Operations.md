@@ -199,9 +199,9 @@ try graph.insert(.sweep)                      // a cable
 
 `MetalGraphicsPhysics` lets them fall: bodies with a `RigidBond` of the same group move as one with the mass of all, each with its own shape for
 contacts. When a hit in one tick (1/120 s) would change the speed of the whole by more than `strength` (m/s; lying still is 0.08), they come apart before that
-tick, which is then worked out again: pieces keep the speed that broke them. The whole group breaks at once. `RigidWorld.broken(_:)` says when. Loose
-pieces that go nowhere for half a second sleep until something fast touches them; one whose support leaves slowly stays in the air. Joints and drives
-let go of a bond. `RigidShape.convex(fitting:corners:)` finds the hull of a piece: 16 corners are enough, and more lie no better.
+tick, which is then worked out again: pieces keep the speed that broke them. The whole group breaks at once. `broken(_:)` says when. In
+a `RigidWorld` loose pieces that go nowhere for half a second sleep until something fast touches them; one whose support leaves slowly stays in the air. In a `BodyWorld`, which takes
+sixteen times as many, none does ([Physics.md](Physics.md)). Joints and drives let go of a bond. `RigidShape.convex(fitting:corners:)` finds the hull of a piece: 16 corners are enough, and more lie no better.
 
 ## Copies on a surface
 

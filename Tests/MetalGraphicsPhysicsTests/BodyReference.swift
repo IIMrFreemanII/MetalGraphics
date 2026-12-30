@@ -85,16 +85,16 @@ struct BodyReference {
   /// The groups that would no longer hold after it.
   private mutating func run(_ frees: Set<Int>) -> [Int] {
     let n = input.count, first = input.first, before = state
-    var hits = [UInt32](repeating: 0, count: n - first)
+    var hits = [UInt32](repeating: 0, count: n - first), given = [R4](repeating: .zero, count: 2 * n)
     free(frees)
-    push(&hits)
+    push(&hits, &given)
     let pairs = found(), lastRows = rows, lastPlaces = places
     (rows, places, numbers) = ([], [:], Numbers(pairs: pairs.count))
     var fresh = [(row: Int, rank: UInt32)](), used = [UInt32](repeating: 0, count: n)
     for (i, j) in pairs { meet(i, j, lastRows, lastPlaces, &fresh, &used) }
     numbers.rows = rows.count
     let order = colour(fresh, &used)
-    solve(order, before)
+    solve(order, before, given)
     follow()
     for row in rows { for body in [row.a, row.b] where body >= first { hits[body - first] &+= Self.hit(row.total, input.dims[2 * n + body]) } }
     return (first..<n).filter { state[$0].w > 0 && hits[$0 - first] > 65536 }.map { $0 - first }
@@ -109,19 +109,27 @@ struct BodyReference {
       if i >= first { if frees.contains(i - first) { state[i].w = 0 } } else if state[i].w < 0 && frees.contains(Int(input.dims[2 * n + i].w) - first) { state[i].w = -state[i].w }
     }
   }
-  private mutating func push(_ hits: inout [UInt32]) {
+  /// What pushes from outside: with all of it for the search, and in `given` how much faster each body goes by it and the N·m·s that turn it, of which each small step takes its share.
+  private mutating func push(_ hits: inout [UInt32], _ given: inout [R4]) {
     let n = input.count, pushes = input.pushes[ticks] ?? [], dims = input.dims
+    func stopping(_ i: Int, _ spin: R3) -> R3 { Self.turn(state[n + i], Self.turn(Self.back(state[n + i]), spin) / dims[n + i].three) }
     for p in pushes where state[p.body].w > 0 {
-      let i = p.body
-      state[2 * n + i].three += state[i].w * p.impulse.three + p.speed.three
-      state[3 * n + i].three += Self.turning(state[n + i], dims[n + i].three) * p.turn.three + p.spin.three
+      let i = p.body, v = state[i].w * p.impulse.three + p.speed.three
+      var t = p.turn.three
+      if p.spin.three != .zero { t += stopping(i, p.spin.three) }
+      given[i].three = v
+      given[n + i].three = t
+      state[2 * n + i].three += v
+      state[3 * n + i].three += Self.turning(state[n + i], dims[n + i].three) * t
     }
     // What a group holds hands it on.
     for p in pushes where state[p.body].w < 0 {
-      let i = p.body, c = owner(i), q = state[n + i]
-      let v = p.impulse.three - p.speed.three / state[i].w, t = p.turn.three + Self.turn(q, Self.turn(Self.back(q), p.spin.three) / dims[n + i].three)
+      let i = p.body, c = owner(i)
+      let v = p.impulse.three - p.speed.three / state[i].w, t = p.turn.three + stopping(i, p.spin.three) + cross(state[i].three - state[c].three, v)
+      given[c].three += state[c].w * v
+      given[n + c].three += t
       state[2 * n + c].three += state[c].w * v
-      state[3 * n + c].three += Self.turning(state[n + c], dims[n + c].three) * (t + cross(state[i].three - state[c].three, v))
+      state[3 * n + c].three += Self.turning(state[n + c], dims[n + c].three) * t
       hits[c - input.first] &+= Self.hit(simd_length(v), dims[2 * n + c])
     }
   }
@@ -217,10 +225,10 @@ struct BodyReference {
 
   // MARK: small steps
 
-  private mutating func solve(_ order: [Int], _ before: [R4]) {
+  private mutating func solve(_ order: [Int], _ before: [R4], _ given: [R4]) {
     var base = [R4](repeating: .zero, count: 2 * input.count)
     for step in 0..<steps {
-      pullAll(step > 0, &base)
+      pullAll(step > 0, &base, given)
       joints(.again, &base)
       if step == 0 { press(order, .again, before) }
       joints(.apart, &base)
@@ -231,13 +239,16 @@ struct BodyReference {
     }
     if input.bounces { press(order, .bounce, before) }
   }
-  private mutating func pullAll(_ repeating: Bool, _ base: inout [R4]) {
-    let n = input.count
+  private mutating func pullAll(_ repeating: Bool, _ base: inout [R4], _ given: [R4]) {
+    let n = input.count, share = 1 / Float(steps) - (repeating ? 0 : 1)
     for i in 0..<n where state[i].w > 0 {
-      var v = state[2 * n + i].three
-      let spin = state[3 * n + i].three
+      var v = state[2 * n + i].three, spin = state[3 * n + i].three
       var more = R3.zero, turns = R3.zero
       if repeating { more = v - base[i].three; turns = spin - base[n + i].three }
+      if input.pushes[ticks] != nil {
+        v += share * given[i].three
+        if given[n + i].three != .zero { spin += share * (Self.turning(state[n + i], input.dims[n + i].three) * given[n + i].three) }
+      }
       v += pull.three * pull.w
       base[i] = R4(v, 0)
       base[n + i] = R4(spin, 0)
@@ -282,26 +293,31 @@ struct BodyReference {
       } else {
         let h = pull.w, da = Self.between(state[n + i], before[n + i]), db = Self.between(state[n + j], before[n + j])
         let ma = state[i].three - before[i].three, mb = state[j].three - before[j].three
-        var sum: Float = 0
-        for k in row.points.indices {
-          let x = row.points[k].ra, f = row.points[k].push, ra = x.three, rb = row.points[k].rb.three
-          let gap = x.w + dot(u, (ma + Self.turn(da, ra) - ra) - (mb + Self.turn(db, rb) - rb))
-          var back: Float = 0, share: Float = 1, keep: Float = 0
-          if gap > 0 { back = gap / h } else if how == .apart { back = max(soft.x * min(0, gap + 0.0002), -soft.w); share = soft.y; keep = soft.z }
-          let to = max(0, f.w - share * (dot(u, Self.speedAt(a, b, ra, rb)) + back) / Self.gives(a, b, ra, rb, u) - keep * f.w)
-          Self.push(&a, &b, ra, rb, (to - f.w) * u)
-          // Friction: against the way it slides, but no more than its share of what presses.
-          let v = Self.speedAt(a, b, ra, rb), slides = v - u * dot(u, v)
-          var along = f.three - slides / Self.gives(a, b, ra, rb, Self.unit(slides, Self.beside(u)))
-          along -= u * dot(u, along)
-          along *= min(1, N.w * to / max(simd_length(along), 1e-10))
-          Self.push(&a, &b, ra, rb, along - f.three)
-          row.points[k].push = R4(along, to)
-          sum += to
-          if to > 0 { row.pushed |= 1 << k }
+        // Each point moves the others: when that is much it goes over them once more.
+        for _ in 0..<2 {
+          var most: Float = 0, changed: Float = 0
+          for k in row.points.indices {
+            let x = row.points[k].ra, f = row.points[k].push, ra = x.three, rb = row.points[k].rb.three
+            let gap = x.w + dot(u, (ma + Self.turn(da, ra) - ra) - (mb + Self.turn(db, rb) - rb))
+            var back: Float = 0, share: Float = 1, keep: Float = 0
+            if gap > 0 { back = gap / h } else if how == .apart { back = max(soft.x * min(0, gap + 0.0002), -soft.w); share = soft.y; keep = soft.z }
+            let to = max(0, f.w - share * (dot(u, Self.speedAt(a, b, ra, rb)) + back) / Self.gives(a, b, ra, rb, u) - keep * f.w)
+            Self.push(&a, &b, ra, rb, (to - f.w) * u)
+            // Friction: against the way it slides, but no more than its share of what presses.
+            let v = Self.speedAt(a, b, ra, rb), slides = v - u * dot(u, v)
+            var along = f.three - slides / Self.gives(a, b, ra, rb, Self.unit(slides, Self.beside(u)))
+            along -= u * dot(u, along)
+            along *= min(1, N.w * to / max(simd_length(along), 1e-10))
+            Self.push(&a, &b, ra, rb, along - f.three)
+            row.points[k].push = R4(along, to)
+            most = max(most, max(to, f.w))
+            changed = max(changed, max(abs(to - f.w), simd_length(along - f.three)))
+          }
+          if changed <= 0.1 * most { break }
         }
         if how == .rest {
-          row.total += sum
+          for (k, p) in row.points.enumerated() where p.push.w > 0 { row.pushed |= 1 << k }
+          row.total += row.points.reduce(0) { $0 + $1.push.w }
           rows[at] = row
         } else {
           rows[at].points = row.points

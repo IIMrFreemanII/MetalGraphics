@@ -43,6 +43,14 @@ final class MeasureBodies: XCTestCase {
       let a = Float(number("ANGLE", 35)) * .pi / 180
       gravity = [9.81 * sin(a), -9.81 * cos(a), 0]
       bodies = Scenes.stack(1, tilt: 0)
+    case "thrown":
+      // Crates pushed straight along x at an edge: nothing should make them go sideways.
+      bodies = [RigidBody(shape: .plane, settings: RigidSettings(mass: 0))] + (0..<n).map { i in
+        var one = RigidSettings(mass: 60)
+        let lever = V(Float(i % 3 - 1) * 0.25, -0.15 + 0.1 * Float(i % 4), 0)
+        one.impulses = [RigidImpulse(tick: 6, impulse: [60 * (1 + 0.5 * Float(i % 9)), 60 * 0.2 * Float(i % 5), 0], lever: lever)]
+        return RigidBody(shape: .box(half: V(repeating: 0.25)), position: [0, 0.25, 3 * Float(i)], settings: one)
+      }
     default: bodies = Scenes.heap(n, side: Int(number("SIDE", 16)))
     }
     let world = try BodyWorld(bodies, gravity: gravity, duration: ticks, steps: steps)
@@ -54,6 +62,21 @@ final class MeasureBodies: XCTestCase {
       spent += took
       let f = try world.evaluate(at: t), s = world.numbers(at: t)
       print(String(format: "tick %4d %.2f ms (gpu %.2f) colours %d left %d levels %x pairs %d points %d known %d deepest %.2f mm sunk %d retries %d", t, took / Double(every), world.tickMilliseconds, s.colors, s.left, s.levels, f.pairs, f.points, s.known, f.penetration * 1000, s.sunk, world.retries), look(f))
+      if scene == "thrown" {
+        let side = f.bodies.indices.dropFirst().map { abs(f.bodies[$0].position.z - 3 * Float($0 - 1)) }
+        let tilt = f.bodies.dropFirst().map { acos(min(1, abs($0.rotation.act([0, 0, 1]).z))) * 57.3 }
+        if t == ticks {
+          let order = tilt.indices.sorted { tilt[$0] > tilt[$1] }
+          print("   worst:", order.prefix(8).map { String(format: "%d by %.1f", $0 + 1, tilt[$0]) }.joined(separator: ", "))
+          let i = Int(number("WHICH", Double(order[0] + 1)))
+          for k in [5, 7, 8, 48, 49, 50, 51, 52, 60] where k <= ticks {
+            let b = try world.body(i, at: k), all = try world.evaluate(at: k)
+            _ = all
+            print(String(format: "   %d at %d: %.4f %.4f %.5f  speed %.3f %.3f %.4f  spin %.4f %.4f %.3f", i, k, b.position.x, b.position.y, b.position.z - 3 * Float(i - 1), b.velocity.x, b.velocity.y, b.velocity.z, b.angular.x, b.angular.y, b.angular.z))
+          }
+        }
+        print(String(format: "   sideways: mean %.1f mm, most %.1f mm; tilted: mean %.2f, most %.2f degrees", side.reduce(0, +) / Float(n) * 1000, side.max()! * 1000, tilt.reduce(0, +) / Float(n), tilt.max()!))
+      }
       if scene == "slope" { print(String(format: "   slid %.4f m, now %.4f m/s", f.bodies[1].position.x, f.bodies[1].velocity.x)) }
     }
     if Self.environment["FAST"] != nil {

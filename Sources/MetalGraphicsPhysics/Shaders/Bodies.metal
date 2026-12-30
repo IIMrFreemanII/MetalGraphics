@@ -19,13 +19,15 @@ using namespace bodies;
 
 // MARK: how it begins
 
-// bids: which colours are taken at each body, and twice the highest number of a row there.
-kernel void bodyStart(WORLD,STATE,CTL,device const float4* before [[buffer(9)]],device atomic_uint* bids [[buffer(13)]],device atomic_uint* hits [[buffer(14)]],ID) {
+// bids: which colours are taken at each body, and twice the highest number of a row there. given: what pushes each body from outside in this tick, only looked at when anything does: how
+// much faster it goes by that, and the N·m·s that turn it.
+kernel void bodyStart(WORLD,STATE,CTL,device const float4* before [[buffer(9)]],device float4* given [[buffer(11)]],device atomic_uint* bids [[buffer(13)]],device atomic_uint* hits [[buffer(14)]],ID) {
   if(isHalted(ctl)) return;
   uint n=w.count.x;
   for(uint k=0;k<4;k++) s[k*n+id]=before[k*n+id];
   for(uint k=0;k<3;k++) atomic_store_explicit(bids+k*n+id,0,RELAXED);
   if(id>=w.count.y) atomic_store_explicit(hits+id-w.count.y,0,RELAXED);
+  if(w.pushes.x>0) { given[id]=0; given[n+id]=0; }
 }
 kernel void bodyClear(WORLD,CTL,device atomic_uint* heads [[buffer(9)]],ID) {
   if(isHalted(ctl)) return;
@@ -39,26 +41,35 @@ kernel void bodyFree(WORLD,STATE,DIMS,CTL,device const uint* frees [[buffer(8)]]
   if(id>=first) { if(frees[id-first]!=0) s[id].w=0; }
   else if(s[id].w<0 && frees[uint(dims[2*n+id].w)-first]!=0) s[id].w=-s[id].w;
 }
-// What pushes bodies in this tick, one for each, of four times four numbers: N·s with the number of the body, N·m·s, and how much faster it goes and turns beside that.
-kernel void bodyPush(WORLD,STATE,DIMS,CTL,device const float4* pushes [[buffer(8)]],ID) {
+// The N·m·s that make a body turn so much faster.
+static float3 stopping(float4 q,float3 gives,float3 spin) { return turn(q,turn(back(q),spin)/gives); }
+// What pushes bodies in this tick, one for each, of four times four numbers: N·s with the number of the body, N·m·s, and how much faster it goes and turns beside that. What may touch is
+// looked for with all of it; the small steps then take equal shares, or what lies there would slide a little in the first of them however well it holds.
+kernel void bodyPush(WORLD,STATE,DIMS,CTL,device const float4* pushes [[buffer(8)]],device float4* given [[buffer(11)]],ID) {
   if(id>=w.pushes.x || isHalted(ctl)) return;
   uint n=w.count.x,i=as_type<uint>(pushes[4*id].w);
   if(s[i].w<=0) return;
-  s[2*n+i].xyz+=s[i].w*pushes[4*id].xyz+pushes[4*id+2].xyz;
-  s[3*n+i].xyz+=turning(s[n+i],dims[n+i].xyz)*pushes[4*id+1].xyz+pushes[4*id+3].xyz;
+  float3 v=s[i].w*pushes[4*id].xyz+pushes[4*id+2].xyz,gives=dims[n+i].xyz,t=pushes[4*id+1].xyz;
+  if(any(pushes[4*id+3].xyz!=0)) t+=stopping(s[n+i],gives,pushes[4*id+3].xyz);
+  given[i]=float4(v,0);
+  given[n+i]=float4(t,0);
+  s[2*n+i].xyz+=v;
+  s[3*n+i].xyz+=turning(s[n+i],gives)*t;
 }
 static uint hit(float push,float4 group) { return uint(clamp(push/max(group.x*group.y,1e-9f),0.0f,2.0f)*65536); }
 // What a group holds hands it on, all in one thread, for several may be of one group.
-kernel void bodyPushHeld(WORLD,STATE,DIMS,CTL,device const float4* pushes [[buffer(8)]],device atomic_uint* hits [[buffer(14)]],ID) {
+kernel void bodyPushHeld(WORLD,STATE,DIMS,CTL,device const float4* pushes [[buffer(8)]],device float4* given [[buffer(11)]],device atomic_uint* hits [[buffer(14)]],ID) {
   if(id>0 || isHalted(ctl)) return;
   uint n=w.count.x;
   for(uint k=0;k<w.pushes.x;k++) {
     uint i=as_type<uint>(pushes[4*k].w);
     if(s[i].w>=0) continue;
     uint c=ownerOf(i,n,s,dims);
-    float3 v=pushes[4*k].xyz-pushes[4*k+2].xyz/s[i].w,t=pushes[4*k+1].xyz+turn(s[n+i],turn(back(s[n+i]),pushes[4*k+3].xyz)/dims[n+i].xyz);
+    float3 v=pushes[4*k].xyz-pushes[4*k+2].xyz/s[i].w,t=pushes[4*k+1].xyz+stopping(s[n+i],dims[n+i].xyz,pushes[4*k+3].xyz)+cross(s[i].xyz-s[c].xyz,v);
+    given[c].xyz+=s[c].w*v;
+    given[n+c].xyz+=t;
     s[2*n+c].xyz+=s[c].w*v;
-    s[3*n+c].xyz+=turning(s[n+c],dims[n+c].xyz)*(t+cross(s[i].xyz-s[c].xyz,v));
+    s[3*n+c].xyz+=turning(s[n+c],dims[n+c].xyz)*t;
     atomic_fetch_add_explicit(hits+c-w.count.y,hit(length(v),dims[2*n+c]),RELAXED);
   }
 }
@@ -314,12 +325,19 @@ kernel void bodyOrder(device const Row* rows [[buffer(7)]],device uint* sorted [
 
 // MARK: small steps
 
-// Gravity, and all that the rows pushed a body with in the last small step once more: `base` is how fast it was before that. In the first one they push it themselves, for they are new.
-kernel void bodyPull(WORLD,STATE,PASS,CTL,device float4* base [[buffer(8)]],ID) {
+// Gravity, a share of what pushes from outside, and all that the rows pushed a body with in the last small step once more: `base` is how fast it was before that. In the first one they push
+// it themselves, for they are new, and what pushes from outside is there already.
+kernel void bodyPull(WORLD,STATE,DIMS,PASS,CTL,device float4* base [[buffer(8)]],device const float4* given [[buffer(13)]],ID) {
   uint n=w.count.x,i=id;
   if(s[i].w<=0 || isHalted(ctl)) return;
   float3 v=s[2*n+i].xyz,spin=s[3*n+i].xyz,more=0,turns=0;
   if(pass.x>0) { more=v-base[i].xyz; turns=spin-base[n+i].xyz; }
+  if(w.pushes.x>0) {
+    float share=1/float(w.pushes.z);
+    if(pass.x==0) share-=1;
+    v+=share*given[i].xyz;
+    if(any(given[n+i].xyz!=0)) spin+=share*(turning(s[n+i],dims[n+i].xyz)*given[n+i].xyz);
+  }
   v+=w.pull.xyz*w.pull.w;
   base[i]=float4(v,0);
   base[n+i]=float4(spin,0);
@@ -369,27 +387,37 @@ static void press(constant World& w,device float4* s,device const float4* before
     }
     rows[at].code.w=as_type<uint>(as_type<float>(code.w)+sum);
   } else {
-    float h=w.pull.w,sum=0;
+    float h=w.pull.w;
     float4 da=between(s[n+i],before[n+i]),db=between(s[n+j],before[n+j]);
     float3 ma=s[i].xyz-before[i].xyz,mb=s[j].xyz-before[j].xyz;
-    for(uint k=0;k<count;k++) {
-      float4 x=arms[at].ra[k],f=rows[at].push[k];
-      float3 ra=x.xyz,rb=arms[at].rb[k].xyz;
-      float gap=x.w+dot(u,(ma+turn(da,ra)-ra)-(mb+turn(db,rb)-rb)),back_=0,share=1,keep=0;
-      if(gap>0) back_=gap/h;
-      else if(how==APART) { back_=max(w.soft.x*min(0.0f,gap+SINK),-w.soft.w); share=w.soft.y; keep=w.soft.z; }
-      float to=max(0.0f,f.w-share*(dot(u,speedAt(a,b,ra,rb))+back_)/gives(a,b,ra,rb,u)-keep*f.w);
-      push(a,b,ra,rb,(to-f.w)*u);
-      // Friction: against the way it slides, but no more than its share of what presses.
-      float3 v=speedAt(a,b,ra,rb),slides=v-u*dot(u,v),along=f.xyz-slides/gives(a,b,ra,rb,unit(slides,beside(u)));
-      along-=u*dot(u,along);
-      along*=min(1.0f,N.w*to/max(length(along),1e-10f));
-      push(a,b,ra,rb,along-f.xyz);
-      rows[at].push[k]=float4(along,to);
-      sum+=to;
-      if(to>0) code.z|=8u<<k;
+    // Each point moves the others: when that is much it goes over them once more, or what comes down on an edge would tip to the side of its first corner.
+    for(uint round=0;round<ROUNDS;round++) {
+      float most=0,changed=0;
+      for(uint k=0;k<count;k++) {
+        float4 x=arms[at].ra[k],f=rows[at].push[k];
+        float3 ra=x.xyz,rb=arms[at].rb[k].xyz;
+        float gap=x.w+dot(u,(ma+turn(da,ra)-ra)-(mb+turn(db,rb)-rb)),back_=0,share=1,keep=0;
+        if(gap>0) back_=gap/h;
+        else if(how==APART) { back_=max(w.soft.x*min(0.0f,gap+SINK),-w.soft.w); share=w.soft.y; keep=w.soft.z; }
+        float to=max(0.0f,f.w-share*(dot(u,speedAt(a,b,ra,rb))+back_)/gives(a,b,ra,rb,u)-keep*f.w);
+        push(a,b,ra,rb,(to-f.w)*u);
+        // Friction: against the way it slides, but no more than its share of what presses.
+        float3 v=speedAt(a,b,ra,rb),slides=v-u*dot(u,v),along=f.xyz-slides/gives(a,b,ra,rb,unit(slides,beside(u)));
+        along-=u*dot(u,along);
+        along*=min(1.0f,N.w*to/max(length(along),1e-10f));
+        push(a,b,ra,rb,along-f.xyz);
+        rows[at].push[k]=float4(along,to);
+        most=max(most,max(to,f.w));
+        changed=max(changed,max(abs(to-f.w),length(along-f.xyz)));
+      }
+      if(changed<=EVEN*most) break;
     }
-    if(how==REST) { code.w=as_type<uint>(as_type<float>(code.w)+sum); rows[at].code=code; }
+    if(how==REST) {
+      float sum=0;
+      for(uint k=0;k<count;k++) { float to=rows[at].push[k].w; sum+=to; if(to>0) code.z|=8u<<k; }
+      code.w=as_type<uint>(as_type<float>(code.w)+sum);
+      rows[at].code=code;
+    }
   }
   leave(a,i,n,s);
   leave(b,j,n,s);

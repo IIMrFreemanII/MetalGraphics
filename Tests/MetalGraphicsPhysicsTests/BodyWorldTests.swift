@@ -122,6 +122,43 @@ final class BodyWorldTests: XCTestCase {
     }
   }
   /// A thing that is not even around turns as Euler says: around its middle axis it flips over, and loses nothing by it.
+  /// What a push from outside does in one tick, an explosion say, goes where it pushes: a crate that is hit at an edge does not tip to the side of the corner that is solved first.
+  func testAPushGoesStraight() throws {
+    var bodies = [Scenes.floor]
+    for i in 0..<30 {
+      let along: Float = 60 + 30 * Float(i % 9), up: Float = 12 * Float(i % 5)
+      let lever = V(Float(i % 3 - 1) * 0.25, Float(i % 4) * 0.1 - 0.15, 0)
+      bodies.append(Scenes.body(.box(half: V(repeating: 0.25)), [0, 0.25, 3 * Float(i)], 60) { $0.impulses = [RigidImpulse(tick: 6, impulse: [along, up, 0], lever: lever)] })
+    }
+    let end = Array(try world(bodies).evaluate(at: 30).bodies.dropFirst())
+    XCTAssertGreaterThan(end.map { $0.position.x }.max()!, 0.5)
+    for (i, b) in end.enumerated() {
+      XCTAssertEqual(b.position.z, 3 * Float(i), accuracy: 0.005, "\(i)")
+      XCTAssertGreaterThan(b.rotation.act([0, 0, 1]).z, cos(1.5 * .pi / 180), "\(i)")
+    }
+  }
+  /// What water or wind carries in every tick rests as well as by its weight alone, and slides as it should.
+  func testHalfCarried() throws {
+    for degrees: Float in [0, 10, 20] {
+      let a = degrees * .pi / 180, world = try self.world(Scenes.stack(1, tilt: 0), gravity: 9.81 * V(sin(a), -cos(a), 0), duration: 240)
+      for tick in 0..<240 { try world.push(at: tick, [(1, [0, 0.5 * 9.81 / 120, 0], .zero)]) }
+      let slides = max(0, 9.81 * (sin(a) - 0.6 * (cos(a) - 0.5))), end = try world.body(1, at: 240)
+      XCTAssertEqual(end.position.x, 0.5 * slides * 4, accuracy: 0.0005 + 0.01 * 0.5 * slides * 4, "\(degrees)°")
+      XCTAssertEqual(end.position.y, 0.1, accuracy: 0.001, "\(degrees)°")
+    }
+  }
+  /// What does not bounce stays down when it has landed.
+  func testNothingHops() throws {
+    for fall: Float in [0.05, 0.3, 1, 3] {
+      for tilt: Float in [0, 0.02] {
+        let box = Scenes.body(.box(half: V(repeating: 0.1)), [0, 0.1 + fall, 0], 8, turned: simd_quatf(angle: tilt, axis: normalize(V(1, 0, 0.3))))
+        let world = try self.world([Scenes.floor, box], duration: 240)
+        let heights = try (0...240).map { tick -> Float in try world.body(1, at: tick).position.y }
+        let down = heights.firstIndex { $0 < 0.101 }!
+        XCTAssertLessThan(heights[down...].max()!, 0.101, "from \(fall) m, turned by \(tilt)")
+      }
+    }
+  }
   func testATurningPlateFlips() throws {
     let world = try world([Scenes.body(.box(half: [0.2, 0.05, 0.1]), .zero, 3) { $0.angular = [0.01, 0.01, 6] }], gravity: .zero)
     let inertia = V(3 / 3 * (0.0025 + 0.01), 3 / 3 * (0.04 + 0.01), 3 / 3 * (0.04 + 0.0025))

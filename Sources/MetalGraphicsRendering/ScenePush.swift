@@ -26,7 +26,7 @@ public struct ScenePush: Equatable, Sendable {
     return all.count < 2 ? all : all.enumerated().sorted { ($0.element.tick, $0.offset) < ($1.element.tick, $1.offset) }.map(\.element)
   }
 
-  /// What a body gets that fits into a box, for a `RigidWorld`. Nil out of its reach.
+  /// What a body gets that fits into a box, for a `SolidWorld`. Nil out of its reach.
   public func knock(mass: Float, at center: SIMD3<Float>, turn: simd_quatf, half: SIMD3<Float>, isRound: Bool) -> RigidImpulse? {
     guard let hit = burst.knock(mass: Double(mass), at: center.double, turn: turn.double, half: half.double, isRound: isRound) else { return nil }
     // More than a world takes is a whole house.

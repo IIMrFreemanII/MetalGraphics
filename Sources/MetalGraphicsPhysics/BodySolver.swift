@@ -78,7 +78,7 @@ final class BodySolver {
   private var sides = [Side](), turn = 0
   private(set) var room = (pairs: 0, rows: 0)
   private let dims, tags, geometry, lists, joints, passes: any MTLBuffer
-  private let bounds, heads, next, base, bids, hits, bins, sizes, ctl: any MTLBuffer
+  private let bounds, heads, next, base, given, bids, hits, bins, sizes, ctl: any MTLBuffer
   private var arms, fresh, sorted: any MTLBuffer
   /// How many colours are sent. With fewer than there are a tick is given again.
   var colors = 8
@@ -130,7 +130,7 @@ final class BodySolver {
       told.append(U4(UInt32(c.lowerBound), UInt32(Self.rest), 1, 0))
     }
     passes = try fixed(told)
-    (bounds, heads, next, base, bids) = try (own(48 * n), own(4 * cells), own(4 * n), own(32 * n), own(12 * n))
+    (bounds, heads, next, base, given, bids) = try (own(48 * n), own(4 * cells), own(4 * n), own(32 * n), own(32 * n), own(12 * n))
     (hits, bins, sizes, ctl) = try (own(4 * (n - input.first)), own(4 * 96), own(12 * Self.sizes), own(64))
     (arms, fresh, sorted) = (ctl, ctl, ctl)
     for b in made { residency.addAllocation(b) }
@@ -147,7 +147,7 @@ final class BodySolver {
   }
   /// How many bytes it has on the GPU, but for the slices.
   var bytes: Int {
-    let still: [any MTLBuffer] = [dims, tags, geometry, lists, joints, passes, bounds, heads, next, base, bids, hits, bins, sizes, ctl, arms, fresh, sorted]
+    let still: [any MTLBuffer] = [dims, tags, geometry, lists, joints, passes, bounds, heads, next, base, given, bids, hits, bins, sizes, ctl, arms, fresh, sorted]
     return still.reduce(0) { $0 + $1.length } + sides.reduce(0) { $0 + $1.spans.length + $1.pulls.length + $1.pairs.length + $1.rows.length + $1.marks.length }
   }
   /// Makes room for more pairs and rows, while nothing is on its way. `keeping` is how many there are of what the next tick begins with.
@@ -279,7 +279,7 @@ final class BodySolver {
       for slice in [order.from, order.to] { frame.residency.addAllocation(slice.buffer); frame.needs.append(slice) }
       var w = world
       w.room = U4(UInt32(room.pairs), UInt32(room.rows), UInt32(colors), UInt32(jointCount))
-      w.pushes = U4(UInt32(order.pushes.count), UInt32(k), 0, 0)
+      w.pushes = U4(UInt32(order.pushes.count), UInt32(k), UInt32(steps), 0)
       worlds[k] = w
       for (i, p) in order.pushes.enumerated() { pushes[push + i] = p }
       if !order.frees.isEmpty {
@@ -324,7 +324,7 @@ final class BodySolver {
     func pass(_ x: Int, _ how: Int = 0) { table.setAddress(passes.gpuAddress + UInt64(16 * (4 * x + how)), index: 4) }
 
     run.buffer("worlds", 0, offset: k * MemoryLayout<World>.stride)
-    set([1: order.to.buffer, 2: dims, 3: tags, 5: ctl, 9: from, 13: bids, 14: hits])
+    set([1: order.to.buffer, 2: dims, 3: tags, 5: ctl, 9: from, 11: given, 13: bids, 14: hits])
     row("bodyStart", n)
     set([9: heads])
     row("bodyClear", cells)
@@ -384,7 +384,7 @@ final class BodySolver {
     one("bodyOrder")
     run.barrier()
 
-    set([6: joints, 8: base, 9: from, 12: new.pulls])
+    set([6: joints, 8: base, 9: from, 12: new.pulls, 13: given])
     func join(_ how: Int) {
       for (i, c) in input.colors.enumerated() {
         pass(32 + i, how)

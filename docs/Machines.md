@@ -204,7 +204,7 @@ steers; back at 0 they hold the new direction.
 - **An explosion of the scene throws loose things** that lie around the vehicle (`MachineWorld.bursts`, [Effects.md](Effects.md#fireballs-and-sparks)). The vehicle itself does not feel it.
 - **A mass makes it loose:** it falls, slides, rolls, stacks and is knocked over, and pushes back at the vehicle. A box, a ball, or the
   shape without dents around a mesh, of 64 points at most. `velocity`, `angular` and `impulses` count. `strewn` on the pose has where each is.
-- **What hangs on joints**, or is held together with others (`RigidBond`), stays with the `RigidWorld`: a vehicle goes through it. What it hangs on is ground for both, if its mass is
+- **What hangs on joints**, or is held together with others (`RigidBond`), stays with the scene's `SolidWorld` ([Physics.md](Physics.md)): a vehicle goes through it. What it hangs on is ground for both, if its mass is
   0. Loose things go to the scene's first vehicle; every vehicle stands on the ground. With a workcell in the scene, the `RigidWorld`
   keeps all of them. `SceneSurroundings.loose(in:)` has the ones a vehicle takes, so that nothing else moves them.
 - They are part of the machine's state at every tick, so any tick can be shown and always looks the same.

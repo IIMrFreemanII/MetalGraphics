@@ -149,7 +149,8 @@ final class BodyReferenceTests: XCTestCase {
       if k == 0 { b.settings.impulses = [RigidImpulse(tick: 10, impulse: [0, 2, 0], lever: [0, 0, 0.05])] }
       return b
     }
-    try together([Scenes.floor, kicked] + held)
+    // It tumbles and lands, so rounding errors grow.
+    try together([Scenes.floor, kicked] + held, within: 5e-4)
   }
   func testBouncingBalls() throws {
     try together([Scenes.floor] + [Float(0), 0.5, 0.9].enumerated().map { k, bounce in Scenes.body(.sphere(0.1), [Float(k), 0.5 + 0.1 * Float(k), 0]) { $0.restitution = bounce } })
