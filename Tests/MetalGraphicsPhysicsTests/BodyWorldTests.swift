@@ -121,7 +121,6 @@ final class BodyWorldTests: XCTestCase {
       XCTAssertEqual(heights.max()!, bounce * bounce, accuracy: 0.03, "\(bounce)")
     }
   }
-  /// A thing that is not even around turns as Euler says: around its middle axis it flips over, and loses nothing by it.
   /// What a push from outside does in one tick, an explosion say, goes where it pushes: a crate that is hit at an edge does not tip to the side of the corner that is solved first.
   func testAPushGoesStraight() throws {
     var bodies = [Scenes.floor]
@@ -159,6 +158,7 @@ final class BodyWorldTests: XCTestCase {
       }
     }
   }
+  /// A thing that is not even around turns as Euler says: around its middle axis it flips over, and loses nothing by it.
   func testATurningPlateFlips() throws {
     let world = try world([Scenes.body(.box(half: [0.2, 0.05, 0.1]), .zero, 3) { $0.angular = [0.01, 0.01, 6] }], gravity: .zero)
     let inertia = V(3 / 3 * (0.0025 + 0.01), 3 / 3 * (0.04 + 0.01), 3 / 3 * (0.04 + 0.0025))
