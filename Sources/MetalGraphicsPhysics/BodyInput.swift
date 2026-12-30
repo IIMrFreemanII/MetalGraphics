@@ -32,7 +32,7 @@ struct BodyLead {
 struct BodyInput {
   /// The numbers of the two bodies of a pair go into 32 bits.
   static let most = 65_536
-  /// How many there are, with those that stand for a group after all others, and the first of these.
+  /// How many there are, with those that stand for a group or for what ties hold together after all others, and the first of these.
   let count, first: Int
   /// The groups that are held together.
   let bonds: [UUID]
@@ -54,15 +54,21 @@ struct BodyInput {
   var hasExact: Bool { hasMeshes || hasFields }
   /// What pushes them from outside, by tick.
   let pushes: [Int: [BodyPush]]
+  /// What hangs together by ties at tick 0. Nil without ties.
+  let wholes: BodyWholes?
 
-  init(_ bodies: [RigidBody]) throws {
-    let input = try RigidInput(bodies, most: Self.most, shares: true)
+  init(_ bodies: [RigidBody], ties: [BodyTie] = []) throws {
+    // What a joint takes, or a group, no tie holds.
+    let ids = Dictionary(bodies.enumerated().map { ($1.id, $0) }) { a, _ in a }
+    let free = ties.isEmpty ? [] : RigidInput.jointed(bodies, ids).union(bodies.indices.filter { bodies[$0].settings.bond != nil && bodies[$0].settings.mass > 0 })
+    let knots = try ties.isEmpty ? [] : TieInput.knots(ties, bodies, free: free)
+    let input = try RigidInput(bodies, most: Self.most, shares: true, room: knots.count / 2)
     let n = input.attributes.count, first = bodies.count
-    (count, self.first, bonds, state, tags) = (n, first, input.bonds, input.state, input.attributes)
+    (count, self.first, bonds, tags) = (n, first, input.bonds, input.attributes)
     // An empty list has no memory of its own.
     geometry = input.geometry.isEmpty ? [.zero] : input.geometry
 
-    var dims = input.shapes, sizes = [Float]()
+    var state = input.state, dims = input.shapes, sizes = [Float]()
     for i in 0..<n {
       let shape = input.shapes[i], turning = input.shapes[n + i]
       var size = R3.zero
@@ -80,11 +86,18 @@ struct BodyInput {
       dims[i] = R4(size, shape.w)
       dims[n + i] = R4(turning.x, turning.y, turning.z, i < first ? shape.z : 0)
     }
-    self.dims = dims + (0..<n).map { i in
+    dims += (0..<n).map { i in
       guard i < first else { return .zero }
       if case .exact(let shape) = bodies[i].shape { return R4(bodies[i].settings.rolling ?? 0, shape.cell, shape.apart, 0) }
       return R4(bodies[i].settings.rolling ?? 0, 0, 0, 0)
     }
+    wholes = knots.isEmpty ? nil : BodyWholes(TieInput(ties, bodies, knots, base: n - knots.count / 2) { input.shapes[n + $0] })
+    if let wholes {
+      for (k, i) in knots.enumerated() { dims[4 * n + i].w = Float(k + 1) }
+      wholes.rows(n) { dims[$0] = $1 }
+      wholes.begin(bodies, n) { state[$0] = $1 }
+    }
+    (self.state, self.dims) = (state, dims)
     let exact = bodies.compactMap { if case .exact(let shape) = $0.shape { shape } else { nil } }
     (hasMeshes, hasFields) = (exact.contains { !$0.isLoose }, exact.contains { $0.isLoose })
     goes = !exact.isEmpty || bodies.contains { $0.settings.rolling != nil }

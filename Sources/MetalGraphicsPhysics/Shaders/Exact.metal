@@ -848,7 +848,7 @@ kernel void bodySettle(constant World& w [[buffer(0)]],device const float4* s [[
   if(past.x==NONE) past=sought(oldSpans,oldPairs,pair.y,pair.x);
   if(past.x!=NONE) for(uint at=past.x;;at++) {
     uint z=oldRows[at].code.z;
-    if(at==past.x && colourOf(z)<LAST) colour=colourOf(z);
+    if(at==past.x && colourOf(z)<LAST && isOwn(w,oldRows[at].code.x,m.ca,m.cb)) colour=colourOf(z);
     float3 N=turn(to,oldRows[at].normal.xyz);
     bool isNew=true;
     for(uint k=0;k<wasMany;k++) if(dot(was[k],N)>ALIKE) isNew=false;
@@ -942,7 +942,7 @@ kernel void bodySettle(constant World& w [[buffer(0)]],device const float4* s [[
   if(place+lines>w.room.y) { atomic_fetch_or_explicit(ctl+HALT,MORE_ROWS,RELAXED); return; }
 
   uint taken=0,sunk=0,seen=0,row=place,goes=isRound ? 2 : 1;
-  float deepest=0,bounce=max(s[3*n+m.i].w,s[3*n+m.j].w),rubs=sqrt(s[2*n+m.i].w*s[2*n+m.j].w);
+  float deepest=0,bounce=max(s[3*n+m.i].w,s[3*n+m.j].w),room=roomOf(m.i,m.j,n,dims),rubs=sqrt(s[2*n+m.i].w*s[2*n+m.j].w);
   bool bounces=false;
   for(uint g=0;g<all.count;g++) {
     float3 l=all.n[g],N=turn(m.into,l);
@@ -976,7 +976,7 @@ kernel void bodySettle(constant World& w [[buffer(0)]],device const float4* s [[
         }
         float3 ra=turn(m.into,x.xyz);
         uint k=at-begin;
-        arms[row].ra[k]=float4(ra+m.armA,x.w);
+        arms[row].ra[k]=float4(ra+m.armA,x.w+room);
         arms[row].rb[k]=float4(ra+m.armB,fast);
         rows[row].push[k]=push;
         if(which<PAST && kept[which].w!=FAR && !any(x.xyz!=kept[which].xyz)) {
@@ -988,7 +988,7 @@ kernel void bodySettle(constant World& w [[buffer(0)]],device const float4* s [[
           marks[row].b[k]=both ? stored(turn(second,x.xyz-l*(0.5f*x.w)-m.middle),m.reachB) : uint2(0,0);
         }
         // A corner that goes past an edge can lie behind the plane of a side that it only comes to in front of: what is out by itself when the tick is over does not count.
-        float in=-x.w-max(0.0f,fast)*m.dt;
+        float in=-x.w-room-max(0.0f,fast)*m.dt;
         deepest=max(deepest,in);
         if(in>NEAR) sunk++;
         if(bounce>0 && fast<-0.7f) bounces=true;

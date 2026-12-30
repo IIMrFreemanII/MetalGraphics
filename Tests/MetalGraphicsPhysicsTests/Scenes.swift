@@ -51,6 +51,33 @@ enum Scenes {
     let t = min(1, Float(tick) / 240), s = t * t * (3 - 2 * t)
     return BodyPlace([3, 0.2 + 0.4 * s, 0], simd_quatf(angle: 1.5 * s, axis: [0, 1, 0]))
   }
+  /// Holds boxes that are not turned together by all faces that they share, each of `strength` in Pa.
+  static func ties(_ bodies: [RigidBody], _ strength: Float) -> [BodyTie] {
+    var ties = [BodyTie]()
+    for (i, a) in bodies.enumerated() {
+      guard case .box(let p) = a.shape else { continue }
+      for (j, b) in bodies.enumerated().dropFirst(i + 1) {
+        guard case .box(let q) = b.shape, a.settings.mass + b.settings.mass > 0 else { continue }
+        let low = simd_max(a.position - p, b.position - q), high = simd_min(a.position + p, b.position + q), size = high - low
+        guard let k = (0..<3).first(where: { abs(size[$0]) < 1e-4 }), size[(k + 1) % 3] > 1e-3, size[(k + 2) % 3] > 1e-3 else { continue }
+        var normal = V.zero, spread = V.zero
+        normal[k] = b.position[k] > a.position[k] ? 1 : -1
+        let u = size[(k + 1) % 3], v = size[(k + 2) % 3]
+        (spread[(k + 1) % 3], spread[(k + 2) % 3]) = (u * u * u * v / 12, v * v * v * u / 12)
+        ties.append(BodyTie(i, j, middle: (low + high) / 2, normal: normal, area: u * v, spread: spread, strength: strength))
+      }
+    }
+    return ties
+  }
+  /// Cubes of 10 cm in a row, of 2 kg each. The first one stands.
+  static func beam(_ n: Int, _ at: V = [0, 2, 0]) -> [RigidBody] { (0..<n).map { body(.box(half: [0.05, 0.05, 0.05]), at + [0.1 * Float($0), 0, 0], $0 == 0 ? 0 : 2) } }
+  /// Bricks of 25 × 12 × 6.5 cm in rows, every second row by half a brick to the side, on something that stands: first that, then the bricks.
+  static func wall(_ long: Int, _ high: Int, mass: Float = 3.9) -> [RigidBody] {
+    let half = V(0.125, 0.0325, 0.06)
+    var all = [body(.box(half: [0.125 * Float(long) + 0.25, 0.1, 0.3]), [0, -0.1, 0], 0)]
+    for y in 0..<high { for x in 0..<long { all.append(body(.box(half: half), [(Float(x) - Float(long - 1) / 2 + (y % 2 == 0 ? -0.25 : 0.25)) * 0.25, 0.0325 + 0.065 * Float(y), 0], mass)) } }
+    return all
+  }
   static func held(_ bodies: [RigidBody], _ strength: Float) -> [RigidBody] {
     let group = UUID()
     return bodies.map { b in
@@ -63,9 +90,9 @@ enum Scenes {
 
 extension XCTestCase {
   /// `ways` are those of the last bodies, which move by themselves.
-  func world(_ bodies: [RigidBody], gravity: V = [0, -9.81, 0], duration: Int = 720, steps: Int = 4, ways: [(Int) -> BodyPlace] = []) throws -> BodyWorld {
+  func world(_ bodies: [RigidBody], ties: [BodyTie] = [], gravity: V = [0, -9.81, 0], duration: Int = 720, steps: Int = 4, ways: [(Int) -> BodyPlace] = []) throws -> BodyWorld {
     guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.metal4) else { throw XCTSkip("Needs a GPU with Metal 4.") }
-    let world = try BodyWorld(bodies, gravity: gravity, duration: duration, steps: steps, driven: Array(bodies.indices.suffix(ways.count)), on: device)
+    let world = try BodyWorld(bodies, ties: ties, gravity: gravity, duration: duration, steps: steps, driven: Array(bodies.indices.suffix(ways.count)), on: device)
     if !ways.isEmpty { world.places = { tick, _ in ways.map { $0(tick) } } }
     return world
   }

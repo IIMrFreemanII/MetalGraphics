@@ -4,12 +4,13 @@ using namespace metal;
 // What the shaders of solid bodies share. Metres, seconds, kilograms.
 //
 // A body is four rows of four numbers, and each row lies together for all bodies: its place with 1 over its mass, its turn, its speed with its friction, its spin with its bounce. What
-// stands has 0 there for its mass, and so has what moves by itself. What a group holds together has its own 1 over the mass below 0 and moves with the body that stands for the group, its
-// owner.
+// stands has 0 there for its mass, and so has what moves by itself. What a group or ties hold together has its own 1 over the mass below 0 and moves with the body that stands for all of it,
+// its owner; where ties lead to something that stands or moves by itself that is the owner.
 //
 // The numbers that never change (`dims`) are four rows too: its size (radius and half the length, or half the sides) with 1 over its mass; 1 over how hard it is to turn around its own
-// axes, with the farthest it reaches from its middle; where it lies in its owner, with the owner's number; how it is turned in it; and how hard it rolls, with the side of a cell of its grid
-// and how far places on its surface are apart when it is met by those. For an owner the third has how hard a hit it takes in m/s and what the group weighs.
+// axes, with the farthest it reaches from its middle; where it lies in its owner, with the owner's number; how it is turned in it; and how hard it rolls, with the side of a cell of its grid,
+// how far places on its surface are apart when it is met by those, and 1 more than its number among those that are tied. For an owner the third has how hard a hit it takes in m/s and what
+// the group weighs. What ties hold (Ties.metal) also has there how its owner was turned at tick 0, in the fourth, and what loads on it are counted in, in the third and the first.
 namespace bodies {
 constant uint PLANE=0, BALL=1, CAPSULE=2, BOX=3, HULL=4, GROUP=5;
 constant uint FIELD=6, MESH=7;    // as they are, with holes and hollows: what is loose by how far places are from its surface, what stands or moves by itself by its triangles
@@ -35,11 +36,12 @@ struct World {
   uint4 pushes;   // how many bodies are pushed in this tick, which tick of its piece this is, how many small steps it has, and how many bodies move by themselves
   uint4 exact;    // room for the parts that pairs with holes and hollows are shared out in, and for what these find; which part of the tick this is, each with a look of its own at what touches, of how many
   float4 spring;  // what `soft` is made of when more than four points push the same way (`softened`): how far its spring turns in a small step, twice its damping; and what flat things lose by rocking
+  uint4 ties;     // how many bodies are tied, how many ties there are, 256 times the number of this tick with how often it was given before because ties gave way in it, and how many bodies it begins with in another place or with others
 };
 // What is counted in a tick. All but the first begins at 0 every time.
 constant uint HALT=0;             // why nothing goes on: then the bodies and the rows that the tick began with are as they were
-constant uint PAIRS=1, ROWS=2, FRESH=3, DEEP=4, POINTS=5, KNOWN=6, SUNK=7, LEVELS=8, LEFT=9, COLOURS=10, ERROR=11, BOUNCES=12, PARTS=13, TOUCHES=14, LOOKS=15, NUMBERS=16;
-constant uint MORE_PAIRS=1, MORE_ROWS=2, MORE_COLOURS=4, BREAKS=8, LOST=16, MORE_PARTS=32, MORE_TOUCHES=64, OTHER_LOOKS=128;
+constant uint PAIRS=1, ROWS=2, FRESH=3, DEEP=4, POINTS=5, KNOWN=6, SUNK=7, LEVELS=8, LEFT=9, COLOURS=10, ERROR=11, BOUNCES=12, PARTS=13, TOUCHES=14, LOOKS=15, TIGHT=16, SUDDEN=17, NUMBERS=20;
+constant uint MORE_PAIRS=1, MORE_ROWS=2, MORE_COLOURS=4, BREAKS=8, LOST=16, MORE_PARTS=32, MORE_TOUCHES=64, OTHER_LOOKS=128, SNAPS=256;
 // How a row or a joint is solved: what pushed before once more, with a push out of each other, without it, and what bounces.
 constant uint REST=0, AGAIN=1, APART=2, BOUNCE=3;
 // Which kernels are sent in sizes that are counted: for all pairs, all rows, the new rows, each colour, a second time for what bounces, and the parts of pairs that are shared out: when there are
@@ -58,6 +60,17 @@ struct Row {
 // 65535ths. Where the points of a row go along these are 4095ths, and the last four bits have how much stiffer all points that push the same way would be than four.
 static inline uint pointsOf(uint z) { return z&7; }
 constant uint GOES_ON=128;
+// Between two that ties held there is a little room when those gave way, as if their edges had crumbled: that share of how thin the thinner one is. Without it a piece that sits askew in its old
+// place would push those around it apart for ever, with many times what it weighs.
+constant float CRUMBLES=0.03f;
+static inline float roomOf(uint i,uint j,uint n,device const float4* dims) {
+  if(!(dims[4*n+i].w>0 && dims[4*n+j].w>0)) return 0;
+  float3 a=dims[i].xyz,b=dims[j].xyz;
+  float x=a.z>0 ? min(a.x,min(a.y,a.z)) : a.x,y=b.z>0 ? min(b.x,min(b.y,b.z)) : b.x;
+  return min(CRUMBLES*min(x,y),NEAR);
+}
+// Whether a row of the last tick, with these two that moved, still has its colour. Where ties gave way others move now, and something that stood for one of them may have several rows of one colour.
+static inline bool isOwn(constant World& w,uint movers,uint a,uint b) { return w.ties.x==0 || movers==(a|b<<16) || movers==(b|a<<16); }
 // 0: they stay as they were when the tick began. 1: they go with the first. 2: with the middle of the first, which is round. 3: both are round.
 static inline uint goesOf(uint z) { return z>>14&3; }
 static inline uint colourOf(uint z) { return z>>8&63; }
@@ -98,6 +111,8 @@ static inline float3x3 turning(float4 q,float3 d) {
   float3 u=x*d.x, v=y*d.y, w=z*d.z;
   return float3x3(u*x.x+v*y.x+w*z.x,u*x.y+v*y.y+w*z.y,u*x.z+v*y.z+w*z.z);
 }
+// The N·m·s that make a body turn so much faster.
+static inline float3 stopping(float4 q,float3 gives,float3 spin) { return turn(q,turn(back(q),spin)/gives); }
 static inline uint ownerOf(uint i,uint n,device const float4* s,device const float4* dims) { return s[i].w<0 ? uint(dims[2*n+i].w) : i; }
 // One to one on 32 bits, and 0 only for 0.
 static inline uint shuffle(uint x) { x^=x>>16; x*=0x7feb352du; x^=x>>15; x*=0x846ca68bu; return x^(x>>16); }

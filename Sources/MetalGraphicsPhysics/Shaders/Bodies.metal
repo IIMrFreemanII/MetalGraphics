@@ -59,10 +59,24 @@ kernel void bodyFree(WORLD,STATE,DIMS,CTL,device const uint* frees [[buffer(8)]]
   if(isHalted(ctl)) return;
   uint n=w.count.x,first=w.count.y;
   if(id>=first) { if(frees[id-first]!=0) s[id].w=0; }
-  else if(s[id].w<0 && frees[uint(dims[2*n+id].w)-first]!=0) s[id].w=-s[id].w;
+  else if(s[id].w<0) {
+    uint c=uint(dims[2*n+id].w);
+    if(c>=first && frees[c-first]!=0) s[id].w=-s[id].w;
+  }
 }
-// The N·m·s that make a body turn so much faster.
-static float3 stopping(float4 q,float3 gives,float3 spin) { return turn(q,turn(back(q),spin)/gives); }
+// What is another whole from this tick on because ties gave way: three rows for each. One that stands for what hangs together now is put where the one has it that it came off from, and goes on
+// as that does; for another only 1 over its mass changes.
+kernel void bodyRegroup(WORLD,STATE,CTL,device const float4* moves [[buffer(8)]],device const float4* before [[buffer(9)]],ID) {
+  if(id>=w.ties.w || isHalted(ctl)) return;
+  uint n=w.count.x,i=as_type<uint>(moves[3*id].w),c=as_type<uint>(moves[3*id+2].y);
+  float light=moves[3*id+2].x;
+  if(c==NONE) { s[i].w=light; return; }
+  float3 r=turn(before[n+c],moves[3*id].xyz),spin=before[3*n+c].xyz;
+  s[i]=float4(before[c].xyz+r,light);
+  s[n+i]=normalize(times(before[n+c],moves[3*id+1]));
+  s[2*n+i]=float4(before[2*n+c].xyz+cross(spin,r),0);
+  s[3*n+i]=float4(spin,0);
+}
 // What pushes bodies in this tick, one for each, of four times four numbers: N·s with the number of the body, N·m·s, and how much faster it goes and turns beside that. What may touch is
 // looked for with all of it; the small steps then take equal shares, or what lies there would slide a little in the first of them however well it holds.
 kernel void bodyPush(WORLD,STATE,DIMS,CTL,device const float4* pushes [[buffer(8)]],device float4* given [[buffer(11)]],ID) {
@@ -90,7 +104,7 @@ kernel void bodyPushHeld(WORLD,STATE,DIMS,CTL,device const float4* pushes [[buff
     given[n+c].xyz+=t;
     s[2*n+c].xyz+=s[c].w*v;
     s[3*n+c].xyz+=turning(s[n+c],dims[n+c].xyz)*t;
-    atomic_fetch_add_explicit(hits+c-w.count.y,hit(length(v),dims[2*n+c]),RELAXED);
+    if(c>=w.count.y) atomic_fetch_add_explicit(hits+c-w.count.y,hit(length(v),dims[2*n+c]),RELAXED);
   }
 }
 
@@ -142,9 +156,9 @@ kernel void bodyInsert(WORLD,CTL,device const float4* bounds [[buffer(8)]],devic
 }
 // lists: the planes, then for each body where its own list begins and after the last where that ends, then those lists: with whom it does not touch.
 static bool mayMeet(uint i,uint j,uint n,uint planes,device const float4* s,device const float4* dims,device const uint4* tags,device const uint* lists) {
-  if(s[i].w==0 && s[j].w==0) return false;
+  uint a=ownerOf(i,n,s,dims),b=ownerOf(j,n,s,dims);
+  if(a==b || (s[a].w==0 && s[b].w==0)) return false;
   if(!(tags[i].z&tags[j].w) || !(tags[j].z&tags[i].w)) return false;
-  if(s[i].w<0 && s[j].w<0 && ownerOf(i,n,s,dims)==ownerOf(j,n,s,dims)) return false;
   for(uint k=lists[planes+i];k<lists[planes+i+1];k++) if(lists[k]==j) return false;
   return true;
 }
@@ -577,7 +591,7 @@ kernel void bodyHits(WORLD,DIMS,CTL,device const Row* rows [[buffer(7)]],device 
 // broken: for the processor, the groups that no longer hold. It frees what they held and gives the tick again.
 kernel void bodyBreak(WORLD,STATE,CTL,device uint* broken [[buffer(8)]],device const uint* hits [[buffer(14)]],ID) {
   uint c=w.count.y+id;
-  if(c>=w.count.x || s[c].w<=0 || (atomic_load_explicit(ctl+HALT,RELAXED)&~BREAKS)!=0 || hits[id]<=65536) return;
+  if(c>=w.count.x || s[c].w<=0 || (atomic_load_explicit(ctl+HALT,RELAXED)&~(BREAKS|SNAPS))!=0 || hits[id]<=65536) return;
   broken[id]=1;
   atomic_fetch_or_explicit(ctl+HALT,BREAKS,RELAXED);
 }

@@ -319,7 +319,7 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
     uint at=r==0 ? past.x : past.y;
     if(at==NONE) continue;
     uint z=oldRows[at].code.z;
-    if(colourOf(z)<LAST) colours[r]=colourOf(z);
+    if(colourOf(z)<LAST && isOwn(w,oldRows[at].code.x,ca,cb)) colours[r]=colourOf(z);
     if(dot(oldRows[at].normal.xyz,N)<=0.9f) continue;
     for(uint k=0;k<pointsOf(z);k++) {
       pastA[known]=float3(oldMarks[at].a[k].xyz)*reachA;
@@ -381,14 +381,14 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
   uint lines=count>first ? 2 : 1,place=atomic_fetch_add_explicit(ctl+ROWS,lines,RELAXED);
   if(place+lines>w.room.y) { atomic_fetch_or_explicit(ctl+HALT,MORE_ROWS,RELAXED); return; }
   uint taken=0,sunk=0,seen=0;
-  float deepest=0,bounce=max(s[3*n+i].w,s[3*n+j].w);
+  float deepest=0,bounce=max(s[3*n+i].w,s[3*n+j].w),room=roomOf(i,j,n,dims);
   bool bounces=false;
   for(uint k=0;k<count;k++) {
     uint row=k<first ? place : place+1,at=k<first ? k : k-first;
     float4 x=all.at[chosen[k]];
     float3 p=t*x.x+u*x.y+N*x.z,ra=p-a.p,rb=p-b.p;
     // How fast they come apart when they meet: until then gravity has not pulled for all of the tick.
-    float gap=x.w-moved,fast=dot(N,va+cross(wa,ra+armA)-vb-cross(wb,rb+armB)-(1-time)*(fallA-fallB));
+    float gap=x.w-moved+room,fast=dot(N,va+cross(wa,ra+armA)-vb-cross(wb,rb+armB)-(1-time)*(fallA-fallB));
     float3 inA=turn(to,ra),inB=turn(into,rb);
     // The only point of a round one stays the same while it rolls.
     float best=apartAt;

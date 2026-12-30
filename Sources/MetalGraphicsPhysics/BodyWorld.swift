@@ -125,30 +125,34 @@ public final class BodyWorld: SolidWorld {
   private var led: (tick: Int, places: [BodyPlace])?
   /// The groups that no longer hold in the tick after this one.
   private var frees = [Int: [Int]]()
+  /// The ties that no longer hold in the tick after this one, and how often that was given because of them.
+  private var cuts = [Int: [Int]](), tries = [Int: Int]()
+  /// What hangs together by ties from the tick after this one on, and how that comes about. The first is what does at the beginning.
+  private var hung: [(tick: Int, wholes: BodyWholes, moves: [BodyWholes.Move])]
   /// The tick that was asked for last.
   private var asked = 0
   /// How often macOS stopped the GPU since the last tick that was done.
   private var stops = 0
   private var failure: (any Error)?
 
-  /// `driven` are the bodies that move by themselves, those without a mass that `places` tells the ways of; at tick 0 they are where they are given here. `device` is the GPU of this Mac when
-  /// there is none.
-  public init(_ bodies: [RigidBody], gravity: SIMD3<Float> = [0, -9.81, 0], duration: Int = 720, steps: Int = 4, driven: [Int] = [], on device: (any MTLDevice)? = nil) throws {
+  /// `ties` hold bodies together until they bear too much, but none that a joint or a group has. `driven` are the bodies that move by themselves, those without a mass that `places` tells the ways
+  /// of; at tick 0 they are where they are given here. `device` is the GPU of this Mac when there is none.
+  public init(_ bodies: [RigidBody], ties: [BodyTie] = [], gravity: SIMD3<Float> = [0, -9.81, 0], duration: Int = 720, steps: Int = 4, driven: [Int] = [], on device: (any MTLDevice)? = nil) throws {
     guard (1...Self.longest).contains(duration), Self.choices.contains(steps), length(gravity) < 10000, Set(driven).count == driven.count,
           driven.allSatisfy({ bodies.indices.contains($0) && bodies[$0].settings.mass == 0 && bodies[$0].shape != .plane }) else { throw ComputeError.invalidBatch }
     (self.driven, begins) = (driven, driven.map { BodyPlace(bodies[$0].position, bodies[$0].rotation) })
     guard let device = device ?? MTLCreateSystemDefaultDevice() else { throw ComputeError.unavailable }
-    input = try BodyInput(bodies)
+    input = try BodyInput(bodies, ties: ties)
+    hung = input.wholes.map { [(-1, $0, [])] } ?? []
     (count, self.duration, bonds, pushes) = (input.count, duration, input.bonds, input.pushes)
     solver = try BodySolver(input, gravity: gravity, steps: steps, on: device)
     recent = min(max(8, Self.mostSlices / max(64 * count, Self.page)), duration + 1)
-    kept = [(0, solver.start)]
-    told = [Self.nothing]
+    kept = [(0, try solver.start())]
+    told = [BodySolver.Numbers()]
     try load(kept[0])
   }
   /// Whether these bodies can be worked out, without doing so: throws what the initializer would.
-  public static func validate(_ bodies: [RigidBody]) throws { _ = try BodyInput(bodies) }
-  private static let nothing = BodySolver.Numbers(halt: 0, pairs: 0, rows: 0, fresh: 0, deepest: 0, points: 0, known: 0, sunk: 0, levels: 0, left: 0, colors: 0, error: 0, bounces: 0, parts: 0, touches: 0, looks: 0)
+  public static func validate(_ bodies: [RigidBody], ties: [BodyTie] = []) throws { _ = try BodyInput(bodies, ties: ties) }
 
   // MARK: What it is asked
 
@@ -175,6 +179,12 @@ public final class BodyWorld: SolidWorld {
     guard let k = bonds.firstIndex(of: group) else { return nil }
     return frees.first { $0.value.contains(k) }.map { $0.key + 1 }
   }
+  /// The ties that gave way, as far as that has been worked out, each with the tick from which it no longer holds.
+  public var snapped: [Int: Int] {
+    var all = [Int: Int]()
+    for (tick, ties) in cuts { for t in ties { all[t] = tick + 1 } }
+    return all
+  }
   public func prepare() throws { try reach(duration) }
   public func advance(to tick: Int, within seconds: Double) throws -> Int {
     guard tick >= 0 else { throw ComputeError.invalidBatch }
@@ -198,7 +208,7 @@ public final class BodyWorld: SolidWorld {
     // No more than that at once, for there are GPUs whose queue only takes work when it has done some (docs/Physics.md ▸ On other GPUs).
     for _ in 0..<BodySolver.ahead {
       while let next = pieces.first, solver.isOver(next.piece) { try hear() }
-      guard done < tick, sent < tick, pieces.count < BodySolver.ahead, try send(to: tick, waits: false) else { return }
+      guard done < tick, sent < tick, pieces.count < BodySolver.ahead, !waitsForWholes, try send(to: tick, waits: false) else { return }
     }
   }
 
@@ -281,7 +291,7 @@ public final class BodyWorld: SolidWorld {
     let start = DispatchTime.now().uptimeNanoseconds
     defer { waitMilliseconds += Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6 }
     while done < tick {
-      guard sent < tick, pieces.count < BodySolver.ahead else { try hear(); continue }
+      guard sent < tick, pieces.count < BodySolver.ahead, !waitsForWholes else { try hear(); continue }
       // Whoever is waited for has to know where it is.
       guard try send(to: tick, waits: true) else { throw ComputeError.invalidBatch }
     }
@@ -309,6 +319,8 @@ public final class BodyWorld: SolidWorld {
     for t in slices.keys where t > tick { idle.append(slices.removeValue(forKey: t)!) }
     kept.removeAll { $0.tick > tick }
     frees = frees.filter { $0.key < tick }
+    (cuts, tries) = (cuts.filter { $0.key < tick }, tries.filter { $0.key < tick })
+    hung.removeAll { $0.tick >= tick }
     through = min(through, tick)
     if done > tick { try load(kept.last!) }
   }
@@ -327,16 +339,29 @@ public final class BodyWorld: SolidWorld {
     led = (tick + 1, to)
     return driven.indices.map { BodyLead(driven[$0], from: from[$0], to: to[$0]) }
   }
+  /// Whether ties gave way in the last ticks: then more of them are likely to in the next one, and all that is given after that is given for nothing.
+  private var isBreaking: Bool { (max(0, done - 2)...done).contains { tries[$0] != nil } }
+  /// Whether the next tick has to wait for those before it: ties are giving way, or other bodies hang together in it than the GPU knows of. That it can only be told when it has done all that
+  /// it was given.
+  private var waitsForWholes: Bool {
+    guard !pieces.isEmpty, let next = hung.last(where: { $0.tick <= sent }) else { return false }
+    return isBreaking || !solver.hangs(next.wholes)
+  }
   /// Gives the GPU the next ticks: as many as it works out in a few milliseconds, so that a picture does not wait for long, and none after a tick whose state is kept. False when there were
   /// none to give, for what moves by itself is not that far yet and nobody `waits` for it.
   private func send(to tick: Int, waits: Bool) throws -> Bool {
-    let each = tickMilliseconds > 0 ? min(max(1, Int(8 / tickMilliseconds)), 60) : 2, next = (sent / gap + 1) * gap, first = sent
+    let each = isBreaking ? 1 : tickMilliseconds > 0 ? min(max(1, Int(8 / tickMilliseconds)), 60) : 2, next = (sent / gap + 1) * gap, first = sent
     var orders = [BodySolver.Order]()
+    let hang = hung.last { $0.tick <= first }
+    if let hang { solver.hang(hang.wholes) }
     for t in sent..<min(tick, sent + each, next) {
+      // From there on other bodies hang together.
+      if t > first, cuts[t] != nil { break }
       guard let leads = try leads(t, waits: waits) else { break }
       let to = try room(), from = slices[t]!
       if let old = slices.updateValue(to, forKey: t + 1) { idle.append(old) }
-      orders.append(BodySolver.Order(from: from, to: to, frees: frees[t] ?? [], pushes: Self.join(pushes[t] ?? [], floats[t] ?? []), leads: leads))
+      orders.append(BodySolver.Order(from: from, to: to, tick: t + 1, frees: frees[t] ?? [], moves: hang.map { $0.tick == t ? $0.moves : [] } ?? [], tries: tries[t] ?? 0,
+                                     pushes: Self.join(pushes[t] ?? [], floats[t] ?? []), leads: leads))
     }
     guard !orders.isEmpty else { return false }
     let end = first + orders.count
@@ -366,9 +391,9 @@ public final class BodyWorld: SolidWorld {
   }
   private func listen() throws {
     let (piece, first) = pieces.removeFirst(), result = try solver.wait(for: piece)
-    for (k, n) in result.told.enumerated() {
+    for (k, n) in result.numbers.enumerated() {
       guard n.halt == 0 else {
-        try mend(n, result.broken)
+        try mend(n, result)
         return
       }
       done = first + k + 1
@@ -376,15 +401,15 @@ public final class BodyWorld: SolidWorld {
     }
     through = max(through, done)
     stops = 0
-    let each = result.milliseconds / Double(result.told.count)
+    let each = result.milliseconds / Double(result.numbers.count)
     if each > 0 { tickMilliseconds = tickMilliseconds == 0 ? each : 0.7 * tickMilliseconds + 0.3 * each }
     // Fewer colours than there were lately, but never so few that the next tick has to be given again.
-    solver.colors = min(31, max(4, Int(result.told.map(\.colors).max()!) + 2, solver.colors - 1))
-    if let state = solver.state(after: piece, result.told.last!, slices[done]!) { keep(state) }
+    solver.colors = min(31, max(4, Int(result.numbers.map(\.colors).max()!) + 2, solver.colors - 1))
+    if let state = solver.state(after: piece, result.numbers.last!, slices[done]!) { keep(state) }
     trim()
   }
   /// The tick after `done` could not be done as it was given, and all that was given after it did nothing.
-  private func mend(_ n: BodySolver.Numbers, _ broken: [Int]) throws {
+  private func mend(_ n: BodySolver.Numbers, _ told: BodySolver.Told) throws {
     while !pieces.isEmpty { _ = try solver.wait(for: pieces.removeFirst().piece) }
     for t in done + 1...sent { if let old = slices.removeValue(forKey: t) { idle.append(old) } }
     solver.takeBack(sent - done)
@@ -396,7 +421,7 @@ public final class BodyWorld: SolidWorld {
       failure = error
       throw error
     }
-    let last = told[done]
+    let last = self.told[done]
     if n.halt & (N.morePairs | N.moreRows) != 0 {
       let room = solver.room
       try solver.grow(pairs: n.halt & N.morePairs != 0 ? Int(n.pairs) * 3 / 2 : room.pairs, rows: n.halt & N.moreRows != 0 ? Int(n.rows) * 3 / 2 : room.rows, keeping: (Int(last.pairs), Int(last.rows)))
@@ -404,7 +429,15 @@ public final class BodyWorld: SolidWorld {
     if n.halt & (N.moreParts | N.moreTouches) != 0 { try solver.share(parts: Int(n.parts) * 3 / 2, touches: Int(n.touches) * 3 / 2) }
     if n.halt & N.moreColors != 0 { solver.colors = min(31, Int(n.colors) + 2) }
     if n.halt & N.otherLooks != 0 { solver.looks = max(1, Int(n.looks)) }
-    if n.halt & N.breaks != 0 { frees[done] = (frees[done] ?? []) + broken }
+    if n.halt & N.breaks != 0 { frees[done] = (frees[done] ?? []) + told.broken }
+    if n.halt & N.snaps != 0 {
+      cuts[done, default: []] += told.snapped
+      tries[done, default: 0] += 1
+      hung.removeAll { $0.tick >= done }
+      var wholes = hung.last!.wholes
+      let moves = wholes.cut(cuts[done]!)
+      hung.append((done, wholes, moves))
+    }
     try solver.resume()
   }
   private func room() throws -> BodySlice {
