@@ -133,7 +133,7 @@ A picture of normals with the role `.normal` leans up with its green, as the fil
 
 A scene with a material that has `layers`, an `opacityMap`, or a graph that feeds one, is saved with version 12, and one with glass that throws light aside with version 18. Other scenes are saved as before.
 
-A material's program ends with five rows for its layers, colours in linear light there, and the flag 16 of its first row says so. `SceneMaterial.program()` writes them.
+A material's program ends with five rows for its layers, colours in linear light there, and the flag 16 of its first row says so. `SceneMaterial.program()` writes them. Its steps know each socket by a number, which `SceneMaterial.step(for: "roughness")` tells.
 An `opacity` that nodes feed is a part of its own after them: a row that says how many constants and steps it has, and the flag 32. What is in glass and an even opacity need no program.
 What Metal draws is the same material without the rows and without the patterns that feed the layers and the opacity, with 0.5 for `varied` and without patches (`SurfaceKey`).
 A `varied` node is step 24 with its seed in `data.x`, and a picture in patches has the option 512 in `code.w` of its step.

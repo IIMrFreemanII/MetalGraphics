@@ -25,6 +25,9 @@ extension SceneMaterial {
     }
     return try SurfaceKey(even, driven, layers: true)?.program(pictures)
   }
+
+  /// The number by which the steps of `program` hand something to a socket of the surface node, such as "baseColor". Nil for a socket that they have none for.
+  public static func step(for socket: String) -> Int? { MaterialCompiler.number(of: socket) }
 }
 
 /// What the shader needs of a surface besides the numbers every object has. Nil for a plain one,
@@ -261,6 +264,8 @@ private struct MaterialCompiler {
     "baseColor", "roughness", "metallic", "emission", "strength", "transmission", "ior", "coat", "coatRoughness",
     "anisotropy", "transmissionRoughness", "normal", "sheen", "sheenRoughness", "subsurface",
   ]
+
+  static func number(of socket: String) -> Int? { order.firstIndex(of: socket) ?? SurfaceLayers.sockets.first { $0.isInRows && $0.name == socket }?.number }
 
   /// Whether any of these sockets varies, or is driven.
   func drives(_ sockets: [String]) -> Bool {

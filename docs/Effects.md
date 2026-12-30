@@ -271,6 +271,7 @@ if case .made(let form) = recipe.source {
 }
 let file = try VDBFile(url)                                         // what other programs write
 let (heap, halvings) = try file.cloud("density")
+let bytes = try VDBFile.data(air.numbers(), origin: air.origin, cell: air.cell, cells: air.cells)   // an AirVolume, for them
 ```
 
 - **`CloudBricks`** is a cloud as numbers, in blocks of 32 cells a side (`block`) of which only those are kept that hold anything, at most 3,840 (`most`). `AirVolume(_:on:)` lays them out as the air's own picture, so all that
@@ -280,6 +281,8 @@ let (heap, halvings) = try file.cloud("density")
 - **`VDBFile`** reads files of OpenVDB, versions 222 to 225, with a reader of its own: grids of floats and half floats in the usual tree (5, 4, 3), plain, zipped or packed with Blosc's LZ4. `grids` says what is in a file, and
   `cloud(_:up:most:)` gives one as bricks, `halvings` times at half its fineness if it would have too many. It gives up with a reason on anything else. It copies the numbers as half floats, so within 1/2,048 of what
   the file says, and exactly those that the file has as half floats. Up is z in files that Blender wrote and y in others, or as told.
+- **`VDBFile.data(…)`** writes smoke, a cloud or a fire as such a file, in metres with y up: the grid `density` in grams of soot for each cubic metre, or `density` times as much, and where something burns `temperature` in
+  kelvins and `flame` in megawatts. The numbers are half floats, zipped, and cells without anything are left out. The same cloud gives the same bytes, so a file can be named after what is in it.
 - **`CloudFiles`** is one file, or the row of numbered ones that show one after the other, so many a second.
 - **The nodes** are **Cloud** and **Cloud File**, both with a **Smoke** look after them. `isCloud` tells such a graph from air, water and rain, and `clouded()` is what it comes to. A scene with one is saved with version 18.
 - How thick a cloud is, is a length: `distance` is how far one can see in it (what is left of light after that is a fiftieth), as with `StudioWorld.mist`.
@@ -497,7 +500,7 @@ Of clouds:
 
 ## Tests
 
-`MetalGraphicsEffectsTests` (`CloudBricksTests`, `CloudGraphTests` and `VDBFileTests` for clouds, whose files `Tools/cloud-files.py` writes with Blender's OpenVDB, `AirSolverTests` and `FireTests` for the tables above, `AirVolumeTests`, `AirMomentTests` for whole airs and an open shutter, `AirFollowTests` for a box that goes along, settling and rest,
+`MetalGraphicsEffectsTests` (`CloudBricksTests`, `CloudGraphTests`, `VDBFileTests` and `VDBWriterTests` for clouds, whose files `Tools/cloud-files.py` writes with Blender's OpenVDB, `AirSolverTests` and `FireTests` for the tables above, `AirVolumeTests`, `AirMomentTests` for whole airs and an open shutter, `AirFollowTests` for a box that goes along, settling and rest,
 `EffectTrackTests` and `EffectStoreTests` for what is kept, `EffectGraphTests`, `BurningTests` for what burns, `ExplosionTests` for fireballs and sparks,
 `WaterTests` for the table above, `WaterSurfaceTests`, `WaterSprayTests`, `VesselTests`, `WaterTrackTests` and `WaterGraphTests`, and `WaterTimeTests`, which runs alone,
 `WetFireTests` for water on fire, `RainFallTests`, `ThinWaterTests`, `WheelSprayTests` and `RainGraphTests` for rain),
