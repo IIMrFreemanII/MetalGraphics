@@ -8,7 +8,7 @@ import Metal
 import os
 import simd
 
-private let bodyKernels = KernelSet(.module, files: ["Bodies.metal", "Contacts.metal", "Joints.metal"], headers: ["Bodies.h"], prefix: "body")
+private let bodyKernels = KernelSet(.module, files: ["Bodies.metal", "Contacts.metal", "Exact.metal", "Joints.metal"], headers: ["Bodies.h", "Shapes.h", "Exact.h"], prefix: "body")
 
 /// Where all bodies are at one tick, as `RigidPoseBuffer` has it. Once nobody holds its memory any more it is used for another tick.
 final class BodySlice {
@@ -27,8 +27,8 @@ final class BodySlice {
 final class BodySolver {
   /// What the shaders count in a tick, in the order of Bodies.h.
   struct Numbers {
-    var halt, pairs, rows, fresh, deepest, points, known, sunk, levels, left, colors, error, bounces, x, y, z: UInt32
-    static let morePairs: UInt32 = 1, moreRows: UInt32 = 2, moreColors: UInt32 = 4, breaks: UInt32 = 8, lost: UInt32 = 16
+    var halt, pairs, rows, fresh, deepest, points, known, sunk, levels, left, colors, error, bounces, parts, touches, z: UInt32
+    static let morePairs: UInt32 = 1, moreRows: UInt32 = 2, moreColors: UInt32 = 4, breaks: UInt32 = 8, lost: UInt32 = 16, moreParts: UInt32 = 32, moreTouches: UInt32 = 64
   }
   /// A tick: from which slice to which, which groups no longer hold in it, what pushes, and how those go that move by themselves.
   struct Order { let from, to: BodySlice; var frees = [Int](), pushes = [BodyPush](), leads = [BodyLead]() }
@@ -45,13 +45,13 @@ final class BodySolver {
     var pairs = Data(), rows = Data(), marks = Data()
     var bytes: Int { slice.count + spans.count + pulls.count + pairs.count + rows.count + marks.count }
   }
-  private struct World { var count, room: U4, pull, soft, loose, grid: R4, pushes: U4 }
+  private struct World { var count, room: U4, pull, soft, loose, grid: R4, pushes, exact: U4 }
   /// As the shaders have them, in bytes.
-  private static let row = 96, mark = 64, arm = 128
+  private static let row = 96, mark = 64, arm = 128, part = 16, touch = 160
   /// The last colour, of rows that found none.
   private static let last = 31
   /// In which place of `sizes` something begins.
-  private static let ofPairs = 0, ofRows = 1, ofFresh = 2, ofColors = 3, ofBounces = 35, sizes = 67
+  private static let ofPairs = 0, ofRows = 1, ofFresh = 2, ofColors = 3, ofBounces = 35, ofParts = 67, ofManyParts = 68, sizes = 69
   /// How a row or a joint is solved. For a joint the last is `rest` once more, and tells how much is wrong.
   private static let rest = 0, again = 1, apart = 2, bounce = 3, told = 3
   /// How often rows without a colour bid for one.
@@ -80,6 +80,9 @@ final class BodySolver {
   private let dims, tags, geometry, lists, joints, passes: any MTLBuffer
   private let bounds, heads, next, base, given, bids, hits, bins, sizes, ctl: any MTLBuffer
   private var arms, fresh, sorted: any MTLBuffer
+  /// Where pairs with holes and hollows are shared out, and what each part finds. Only when there are any.
+  private var parts, touches: any MTLBuffer
+  private(set) var exact = (parts: 0, touches: 0)
   /// How many colours are sent. With fewer than there are a tick is given again.
   var colors = 8
 
@@ -106,7 +109,7 @@ final class BodySolver {
       return R4(turns / a, b * c, c, 3)
     }
     world = World(count: U4(UInt32(n), UInt32(input.first), UInt32(input.planes), UInt32(cells)), room: .zero, pull: R4(gravity, h), soft: soft(0.25 / h, 2), loose: soft(0.125 / h, 2),
-                  grid: R4(input.cell, 1 / input.cell, Self.tick, input.goes ? 1 : 0), pushes: .zero)
+                  grid: R4(input.cell, 1 / input.cell, Self.tick, input.goes ? 1 : 0), pushes: .zero, exact: .zero)
 
     var made = [any MTLBuffer]()
     func fixed<T>(_ values: [T]) throws -> any MTLBuffer {
@@ -132,10 +135,11 @@ final class BodySolver {
     passes = try fixed(told)
     (bounds, heads, next, base, given, bids) = try (own(48 * n), own(4 * cells), own(4 * n), own(32 * n), own(32 * n), own(12 * n))
     (hits, bins, sizes, ctl) = try (own(4 * (n - input.first)), own(4 * 96), own(12 * Self.sizes), own(64))
-    (arms, fresh, sorted) = (ctl, ctl, ctl)
+    (arms, fresh, sorted, parts, touches) = (ctl, ctl, ctl, ctl, ctl)
     for b in made { residency.addAllocation(b) }
     work.queue.addResidencySet(residency)
     try grow(pairs: 8 * input.loose + 1024, rows: 4 * input.loose + 512, keeping: (0, 0))
+    if input.hasExact { try share(parts: 4 * input.loose + 1024, touches: 4 * input.loose + 1024) }
   }
   deinit { work.settle() }
 
@@ -147,7 +151,7 @@ final class BodySolver {
   }
   /// How many bytes it has on the GPU, but for the slices.
   var bytes: Int {
-    let still: [any MTLBuffer] = [dims, tags, geometry, lists, joints, passes, bounds, heads, next, base, given, bids, hits, bins, sizes, ctl, arms, fresh, sorted]
+    let still: [any MTLBuffer] = [dims, tags, geometry, lists, joints, passes, bounds, heads, next, base, given, bids, hits, bins, sizes, ctl, arms, fresh, sorted] + (input.hasExact ? [parts, touches] : [])
     return still.reduce(0) { $0 + $1.length } + sides.reduce(0) { $0 + $1.spans.length + $1.pulls.length + $1.pairs.length + $1.rows.length + $1.marks.length }
   }
   /// Makes room for more pairs and rows, while nothing is on its way. `keeping` is how many there are of what the next tick begins with.
@@ -185,6 +189,16 @@ final class BodySolver {
     }
     (sides, room) = (made, new)
     (arms, fresh, sorted) = more
+  }
+  /// Makes room for more parts of pairs and for what they find, while nothing is on its way. A tick leaves nothing of either to the next.
+  func share(parts more: Int, touches found: Int) throws {
+    let new = (parts: max(more, exact.parts), touches: max(found, exact.touches))
+    let made = try (Self.own(Self.part * new.parts, device), Self.own(Self.touch * new.touches, device))
+    if exact.parts > 0 { for b in [parts, touches] { residency.removeAllocation(b) } }
+    (parts, touches) = made
+    for b in [parts, touches] { residency.addAllocation(b) }
+    residency.commit()
+    exact = new
   }
   /// Work beside the ticks, while nothing else is on its way, and waits for it.
   private func run(_ body: (any MTL4ComputeCommandEncoder, GPUFrame) throws -> Void) throws {
@@ -281,6 +295,7 @@ final class BodySolver {
       var w = world
       w.room = U4(UInt32(room.pairs), UInt32(room.rows), UInt32(colors), UInt32(jointCount))
       w.pushes = U4(UInt32(order.pushes.count), UInt32(k), UInt32(steps), UInt32(order.leads.count))
+      w.exact = U4(UInt32(exact.parts), UInt32(exact.touches), 0, 0)
       worlds[k] = w
       for (i, p) in order.pushes.enumerated() { pushes[at.push + i] = p }
       for (i, l) in order.leads.enumerated() { leads[at.lead + i] = l }
@@ -375,8 +390,27 @@ final class BodySolver {
     set([11: bins, 12: sizes])
     one("bodySizes")
     run.barrier()
+    if input.hasExact {
+      // Pairs with holes and hollows are shared out, and what each part finds is put together.
+      set([4: geometry, 7: parts])
+      sized("bodyShare", Self.ofPairs)
+      run.barrier()
+      pass(2)
+      one("bodySizes")
+      run.barrier()
+      set([4: geometry, 8: touches])
+      for name in (input.hasMeshes ? ["bodyTouchMesh"] : []) + (input.hasFields ? ["bodyTouchField"] : []) {
+        sized(name, Self.ofParts, width: 1)
+        sized(name, Self.ofManyParts)
+      }
+      run.barrier()
+    }
     set([4: geometry, 7: new.rows, 8: new.marks, 9: old.spans, 10: old.pairs, 11: old.rows, 12: old.marks, 14: fresh, 15: arms])
     sized("bodyMeet", Self.ofPairs)
+    if input.hasExact {
+      set([3: parts, 4: touches])
+      sized("bodySettle", Self.ofPairs)
+    }
     run.barrier()
     pass(1)
     set([11: bins, 12: sizes])

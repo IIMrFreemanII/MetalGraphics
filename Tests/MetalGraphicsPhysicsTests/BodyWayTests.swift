@@ -206,7 +206,3 @@ final class BodyWayTests: XCTestCase {
     }
   }
 }
-
-private func XCTAssertEqual(_ a: V, _ b: V, accuracy: Float, file: StaticString = #filePath, line: UInt = #line) {
-  XCTAssertLessThanOrEqual(simd_abs(a - b).max(), accuracy, "\(a) is not \(b)", file: file, line: line)
-}

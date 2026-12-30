@@ -252,6 +252,13 @@ kernel void bodySizes(WORLD,PASS,CTL,device uint* bins [[buffer(11)]],device uin
     if(halted) for(uint k=1;k<SIZES;k++) send(sizes,k,0);
     return;
   }
+  if(pass.x==2) {
+    uint parts=halted ? 0 : atomic_load_explicit(ctl+PARTS,RELAXED);
+    bool few=parts<=FEW_PARTS;
+    send(sizes,OF_PARTS,few ? 64*parts : 0);
+    send(sizes,OF_MANY_PARTS,few ? 0 : parts);
+    return;
+  }
   send(sizes,OF_ROWS,halted ? 0 : atomic_load_explicit(ctl+ROWS,RELAXED));
   send(sizes,OF_FRESH,halted ? 0 : atomic_load_explicit(ctl+FRESH,RELAXED));
   for(uint k=0;k<96;k++) bins[k]=0;
@@ -311,12 +318,14 @@ kernel void bodyTake(WORLD,STATE,PASS,CTL,device Row* rows [[buffer(7)]],device 
 kernel void bodyCount(CTL,device Row* rows [[buffer(7)]],device atomic_uint* bins [[buffer(11)]],ID) {
   if(id>=atomic_load_explicit(ctl+ROWS,RELAXED)) return;
   uint z=rows[id].code.z,c=colourOf(z);
+  if(c==BEHIND) return;
   if(c==PALE) { c=LAST; rows[id].code.z=coloured(z,c); }
   atomic_fetch_add_explicit(bins+c,1,RELAXED);
 }
 kernel void bodySort(CTL,device const Row* rows [[buffer(7)]],device uint* sorted [[buffer(10)]],device atomic_uint* bins [[buffer(11)]],ID) {
   if(id>=atomic_load_explicit(ctl+ROWS,RELAXED)) return;
   uint c=colourOf(rows[id].code.z);
+  if(c==BEHIND) return;
   sorted[atomic_load_explicit(bins+32+c,RELAXED)+atomic_fetch_add_explicit(bins+64+c,1,RELAXED)]=id;
 }
 // Those without a colour in an order that is the same every time, but not that of their numbers: a row of things that lean on each other would always be solved from one end.
@@ -475,14 +484,20 @@ kernel void bodyPressLast(WORLD,STATE,DIMS,PASS,device Row* rows [[buffer(7)]],d
   if(id>0) return;
   for(uint k=0;k<bins[LAST];k++) press(w,s,before,dims,rows,arms,sorted[bins[32+LAST]+k],pass.y,false);
 }
+// A row with those that belong to it.
+static void pressAll(constant World& w,device float4* s,device const float4* before,device const float4* dims,device Row* rows,device const Arms* arms,uint at,uint how) {
+  uint last=at;
+  while((rows[last].code.z&GOES_ON)!=0) last++;
+  for(uint k=at;k<=last;k++) press(w,s,before,dims,rows,arms,k,how,true);
+}
 kernel void bodyPressAlong(WORLD,STATE,DIMS,PASS,device Row* rows [[buffer(7)]],device const float4* before [[buffer(9)]],device const uint* sorted [[buffer(10)]],
   device const uint* bins [[buffer(11)]],device const Arms* arms [[buffer(15)]],ID) {
-  if(id<bins[pass.x]) press(w,s,before,dims,rows,arms,sorted[bins[32+pass.x]+id],pass.y,true);
+  if(id<bins[pass.x]) pressAll(w,s,before,dims,rows,arms,sorted[bins[32+pass.x]+id],pass.y);
 }
 kernel void bodyPressAlongLast(WORLD,STATE,DIMS,PASS,device Row* rows [[buffer(7)]],device const float4* before [[buffer(9)]],device const uint* sorted [[buffer(10)]],
   device const uint* bins [[buffer(11)]],device const Arms* arms [[buffer(15)]],ID) {
   if(id>0) return;
-  for(uint k=0;k<bins[LAST];k++) press(w,s,before,dims,rows,arms,sorted[bins[32+LAST]+k],pass.y,true);
+  for(uint k=0;k<bins[LAST];k++) pressAll(w,s,before,dims,rows,arms,sorted[bins[32+LAST]+k],pass.y);
 }
 
 // MARK: how it ends

@@ -9,6 +9,8 @@ public enum RigidShape: Equatable, Sendable {
   case capsule(radius: Float, halfLength: Float)
   case plane
   case convex([SIMD3<Float>])
+  /// As it is, with holes and hollows. Only a `BodyWorld` knows it.
+  case exact(ExactShape)
 
   /// Whether points can be a body: 4 to 32 of them, and not all in a plane. Other shapes always can.
   public var isSolid: Bool {
@@ -18,7 +20,7 @@ public enum RigidShape: Equatable, Sendable {
 }
 
 public enum RigidProxy: String, Codable, Sendable, CaseIterable {
-  case automatic, box, sphere, capsule, convex, plane
+  case automatic, box, sphere, capsule, convex, plane, exact
 }
 public enum RigidJointKind: String, Codable, Sendable, CaseIterable {
   case ball, distance, hinge, fixed, slider
@@ -185,7 +187,7 @@ struct RigidInput {
       throw ComputeError.invalidBatch
     }
     let hulls = shares ? try Self.hulls(bodies) : [:]
-    var places = [[R3]: Int]()
+    var places = [[R3]: Int](), exact = [ExactShape: Int]()
     let ids = Dictionary(uniqueKeysWithValues: bodies.enumerated().map { ($1.id, $0) })
     let held = Self.held(bodies, ids, free)
     bonds = held.map(\.group)
@@ -255,6 +257,15 @@ struct RigidInput {
           offset = places[points] ?? offset
           places[points] = offset
         }
+      case .exact(let shape):
+        // What stands is no more than its surface: there is no telling how heavy that is.
+        guard shares, shape.isLoose || inv == 0 else { throw ComputeError.invalidBatch }
+        kind = shape.isLoose ? 6 : 7
+        inertia = shape.inertia
+        d.z = shape.reach
+        offset = exact[shape] ?? offset
+        exact[shape] = offset
+        if offset == geometry.count { geometry += shape.rows }
       }
       if let hull {
         let h = hull.vertices.reduce(R3.zero) { simd_max($0, simd_abs($1)) }
@@ -372,7 +383,7 @@ struct RigidInput {
   }
 
   /// The axes about which it turns without pulling to a side (Jacobi's rotations).
-  private static func principal(_ tensor: simd_double3x3) -> (SIMD3<Double>, simd_double3x3) {
+  static func principal(_ tensor: simd_double3x3) -> (SIMD3<Double>, simd_double3x3) {
     var a = tensor, axes = matrix_identity_double3x3
     for _ in 0..<24 {
       let off = [(0, 1), (0, 2), (1, 2)].max { abs(a[$0.0][$0.1]) < abs(a[$1.0][$1.1]) }!

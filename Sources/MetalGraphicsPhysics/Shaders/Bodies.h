@@ -12,12 +12,14 @@ using namespace metal;
 // a hit it takes in m/s and what the group weighs.
 namespace bodies {
 constant uint PLANE=0, BALL=1, CAPSULE=2, BOX=3, HULL=4, GROUP=5;
+constant uint FIELD=6, MESH=7;    // as they are, with holes and hollows: what is loose by how far places are from its surface, what stands or moves by itself by its triangles
 constant float NEAR=0.002f;       // what is this close touches
 constant float SINK=0.0002f;      // how far things that rest lie in each other: so they do not lose touch
 constant float FAR=1e30f;
 constant uint NONE=0xffffffffu;
 constant uint LAST=31;            // the colour of the pairs that found none, which one thread solves
 constant uint PALE=63;            // no colour yet
+constant uint BEHIND=62;          // a row that is solved together with the one before it
 constant uint ROUNDS=2;           // how often a row goes over its points in a small step at most
 constant float EVEN=0.1f;         // the second time only when a push changed by more than this share of the strongest
 
@@ -29,24 +31,30 @@ struct World {
   float4 loose;   // the same for joints
   float4 grid;    // the side of a cell of the middle size, 1 over it, the length of a tick in seconds, and 0 when the points of a row stay where they were when it began
   uint4 pushes;   // how many bodies are pushed in this tick, which tick of its piece this is, how many small steps it has, and how many bodies move by themselves
+  uint4 exact;    // room for the parts that pairs with holes and hollows are shared out in, and for what these find
 };
 // What is counted in a tick. All but the first begins at 0 every time.
 constant uint HALT=0;             // why nothing goes on: then the bodies and the rows that the tick began with are as they were
-constant uint PAIRS=1, ROWS=2, FRESH=3, DEEP=4, POINTS=5, KNOWN=6, SUNK=7, LEVELS=8, LEFT=9, COLOURS=10, ERROR=11, BOUNCES=12, NUMBERS=16;
-constant uint MORE_PAIRS=1, MORE_ROWS=2, MORE_COLOURS=4, BREAKS=8, LOST=16;
+constant uint PAIRS=1, ROWS=2, FRESH=3, DEEP=4, POINTS=5, KNOWN=6, SUNK=7, LEVELS=8, LEFT=9, COLOURS=10, ERROR=11, BOUNCES=12, PARTS=13, TOUCHES=14, NUMBERS=16;
+constant uint MORE_PAIRS=1, MORE_ROWS=2, MORE_COLOURS=4, BREAKS=8, LOST=16, MORE_PARTS=32, MORE_TOUCHES=64;
 // How a row or a joint is solved: what pushed before once more, with a push out of each other, without it, and what bounces.
 constant uint REST=0, AGAIN=1, APART=2, BOUNCE=3;
-// Which kernels are sent in sizes that are counted: for all pairs, all rows, the new rows, and each colour, a second time for what bounces.
-constant uint OF_PAIRS=0, OF_ROWS=1, OF_FRESH=2, OF_COLOURS=3, OF_BOUNCES=35, SIZES=67;
+// Which kernels are sent in sizes that are counted: for all pairs, all rows, the new rows, each colour, a second time for what bounces, and the parts of pairs that are shared out: when there are
+// few each gets a group of its own, for the threads of a group wait for each other.
+constant uint OF_PAIRS=0, OF_ROWS=1, OF_FRESH=2, OF_COLOURS=3, OF_BOUNCES=35, OF_PARTS=67, OF_MANY_PARTS=68, SIZES=69;
+constant uint FEW_PARTS=8192;
 
-// Two bodies that touch, in up to four points. Those that touch in more have a second row. The next tick begins with it.
+// Two bodies that touch, in up to four points. Those that touch in more have a second row, and where something with hollows is touched from several sides there is one for each way that it
+// pushes: these lie one behind the other, and are solved together. The next tick begins with it.
 struct Row {
   uint4 code;     // the two that move, 16 bits each; the two that touch, the other way round in a second row; see below; and all pushes of the tick along the normal, in N·s
   float4 normal;  // from the second to the first, and the friction
   float4 push[4]; // along the surface, and along the normal, of one small step. What holds a round one back from rolling is the last: that has two points at most
 };
-// The third number of its code: how many points, which of them pushed in this tick, its colour, how its points go along, and how much it bounces in 65535ths.
+// The third number of its code: how many points, which of them pushed in this tick, whether the row after it belongs to it, its colour, how its points go along, and how much it bounces in
+// 65535ths.
 static inline uint pointsOf(uint z) { return z&7; }
+constant uint GOES_ON=128;
 // 0: they stay as they were when the tick began. 1: they go with the first. 2: with the middle of the first, which is round. 3: both are round.
 static inline uint goesOf(uint z) { return z>>14&3; }
 static inline uint colourOf(uint z) { return z>>8&63; }

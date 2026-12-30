@@ -74,3 +74,7 @@ extension BodyWorld {
   /// All bits of a tick.
   func bits(at tick: Int) throws -> Data { Data(bytes: try poseBuffer(at: tick).memory.contents, count: 64 * count) }
 }
+
+func XCTAssertEqual(_ a: V, _ b: V, accuracy: Float, file: StaticString = #filePath, line: UInt = #line) {
+  XCTAssertLessThanOrEqual(simd_abs(a - b).max(), accuracy, "\(a) is not \(b)", file: file, line: line)
+}

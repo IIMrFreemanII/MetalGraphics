@@ -49,6 +49,9 @@ struct BodyInput {
   let loose: Int, bounces: Bool
   /// Whether the points of a row go along with what they are on. They stay where they were at the start of the tick when all bodies are from before there was a number for rolling.
   let goes: Bool
+  /// Whether any body is met by its triangles, and any by the distances around it.
+  let hasMeshes, hasFields: Bool
+  var hasExact: Bool { hasMeshes || hasFields }
   /// What pushes them from outside, by tick.
   let pushes: [Int: [BodyPush]]
 
@@ -70,6 +73,7 @@ struct BodyInput {
         case .capsule(let r, let h): size = [r, h, 0]
         case .box(let half): size = half
         case .convex(let points): size = points.reduce(.zero) { simd_max($0, simd_abs($1)) }
+        case .exact(let shape): size = shape.half
         }
         if input.state[i].w != 0, shape.z > 0 { sizes.append(shape.z) }
       }
@@ -77,7 +81,9 @@ struct BodyInput {
       dims[n + i] = R4(turning.x, turning.y, turning.z, i < first ? shape.z : 0)
     }
     self.dims = dims + (0..<n).map { R4($0 < first ? bodies[$0].settings.rolling ?? 0 : 0, 0, 0, 0) }
-    goes = bodies.contains { $0.settings.rolling != nil }
+    let exact = bodies.compactMap { if case .exact(let shape) = $0.shape { shape } else { nil } }
+    (hasMeshes, hasFields) = (exact.contains { !$0.isLoose }, exact.contains { $0.isLoose })
+    goes = !exact.isEmpty || bodies.contains { $0.settings.rolling != nil }
     sizes.sort()
     cell = max(1e-4, 1.02 * 2 * ((sizes.isEmpty ? 0.5 : sizes[sizes.count / 2]) + 0.002))
     loose = sizes.count
