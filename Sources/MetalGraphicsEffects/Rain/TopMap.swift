@@ -44,6 +44,36 @@ public struct TopMap: Equatable, Sendable {
     }
   }
 
+  /// Raises it to the tops of many boxes at once, given by half of their sizes, their middles and their turns. What is smaller than a cell may be missed.
+  public mutating func cover(boxes halves: [SIMD3<Float>], _ middles: [SIMD4<Float>], _ turns: [SIMD4<Float>]) {
+    precondition(halves.count == middles.count && halves.count == turns.count)
+    let width = Int(count.x), last = SIMD2(Float(count.x - 1), Float(count.y - 1)), origin = origin, cell = cell
+    heights.withUnsafeMutableBufferPointer { heights in
+      for i in halves.indices {
+        let middle = SIMD3(middles[i].x, middles[i].y, middles[i].z), axes = simd_float3x3(simd_quatf(vector: turns[i])), half = halves[i], reach = length(half)
+        // In cells, with the middle of the first one at 0.
+        let at = (SIMD2(middle.x, middle.z) - origin) / cell - 0.5, far = reach / cell
+        guard at.x + far >= 0, at.y + far >= 0, at.x - far <= last.x, at.y - far <= last.y else { continue }
+        // Of each pair of faces the one that looks up, from its corner along both of its edges.
+        for k in 0..<3 {
+          let a = (k + 1) % 3, b = (k + 2) % 3, along = axes[a] * (2 * half[a]), aside = axes[b] * (2 * half[b])
+          let corner = middle + axes[k] * (axes[k].y < 0 ? -half[k] : half[k]) - (along + aside) / 2
+          let p = (SIMD2(corner.x, corner.z) - origin) / cell - 0.5, u = SIMD2(along.x, along.z) / cell, v = SIMD2(aside.x, aside.z) / cell, area = u.x * v.y - u.y * v.x
+          guard abs(area) > 1e-6 else { continue }
+          let low = simd_max((p + simd_min(u, .zero) + simd_min(v, .zero)).rounded(.up), .zero), high = simd_min((p + simd_max(u, .zero) + simd_max(v, .zero)).rounded(.down), last)
+          guard low.x <= high.x, low.y <= high.y else { continue }
+          for z in Int(low.y)...Int(high.y) {
+            for x in Int(low.x)...Int(high.x) {
+              let d = SIMD2(Float(x), Float(z)) - p, s = (d.x * v.y - d.y * v.x) / area, t = (u.x * d.y - u.y * d.x) / area
+              guard min(s, t) >= -1e-4, max(s, t) <= 1.0001 else { continue }
+              heights[x + width * z] = max(heights[x + width * z], corner.y + s * along.y + t * aside.y)
+            }
+          }
+        }
+      }
+    }
+  }
+
   /// Raises it to the top of a mesh: three corners for each triangle, in metres. What is thinner than a cell may be missed.
   public mutating func cover(_ points: [SIMD3<Float>], corners: [UInt32]) {
     let width = Int(count.x), last = SIMD2(Float(count.x - 1), Float(count.y - 1)), origin = origin, cell = cell
