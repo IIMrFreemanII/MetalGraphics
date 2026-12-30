@@ -106,7 +106,9 @@ by eye there, not measured.
 ## The solver
 
 `AirSolver`, `Shaders/Air.metal`. Air lies in blocks of 32 cells a side, and only blocks that hold smoke, heat or moving
-air are worked out. Large boxes take memory only for those.
+air are worked out. Large boxes take memory only for those, and no box takes any before its first step: a car has two, and
+mostly nothing smokes in them. On NVIDIA GPUs, where our textures don't get theirs in blocks, a box takes all of it with that
+step, 40 bytes for every cell.
 
 | Pass | Does |
 |---|---|

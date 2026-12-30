@@ -131,24 +131,29 @@ final class CellStore {
   /// Memory that frames still under way may use.
   private var resting = [(place: Int, step: Int)]()
 
-  init(_ box: AirBox, count: Int, sparse: Bool?, device: any MTLDevice, queue: any MTL4CommandQueue, residency: any MTLResidencySet) throws {
+  init(_ box: AirBox, count: Int, sparse: Bool, device: any MTLDevice, queue: any MTL4CommandQueue, residency: any MTLResidencySet) throws {
     self.device = device
     self.queue = queue
     self.residency = residency
-    isSparse = sparse ?? (box.cells.x * box.cells.y * box.cells.z > Self.whole)
+    isSparse = sparse
     pairs = [(box.cells.x + 63) / 64, box.cells.y / 32, box.cells.z / 32]
     let shape = MTLTextureDescriptor()
     (shape.textureType, shape.pixelFormat, shape.storageMode, shape.usage) = (.type3D, .rgba16Float, .private, [.shaderRead, .shaderWrite])
     (shape.width, shape.height, shape.depth) = (isSparse ? pairs.x * 64 : box.cells.x, box.cells.y, box.cells.z)
-    if isSparse {
-      guard Self.hasTiles(device) else { throw EffectError("This GPU cannot hold so large an effect.") }
-      shape.placementSparsePageSize = .size16
-    }
+    if isSparse { shape.placementSparsePageSize = .size16 }
     textures = try (0..<count).map { _ in
       guard let texture = device.makeTexture(descriptor: shape) else { throw EffectError("There is no memory for the air.") }
       residency.addAllocation(texture)
       return texture
     }
+    residency.commit()
+  }
+
+  /// Whether a box gets its memory with its blocks, which goes by its size where nobody `asked` for one or the other. Throws when it has to and this GPU cannot.
+  static func isSparse(_ box: AirBox, asked: Bool?, on device: any MTLDevice) throws -> Bool {
+    guard asked ?? (box.cells.x * box.cells.y * box.cells.z > whole) else { return false }
+    guard hasTiles(device) else { throw EffectError("This GPU cannot hold so large an effect.") }
+    return true
   }
 
   /// Whether textures of the GPU can get their memory in tiles of the size that this is made for.
