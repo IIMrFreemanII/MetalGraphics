@@ -56,8 +56,8 @@ public struct BodySettings: Codable, Equatable, Hashable, Sendable {
 
 /// Solid bodies along a timeline, up to 65,536 of them, worked out on the GPU (docs/Physics.md ▸ Many bodies).
 ///
-/// The same bodies and pushes come out the same, bit for bit, whether a tick is reached by playing on, by jumping or in another run. It keeps the last ticks as they were, and all that a tick
-/// begins with twice a second: a jump back to an older tick begins at the last of those before it.
+/// The same bodies and pushes come out the same, bit for bit, whether a tick is reached by playing on, by jumping or in another run. It keeps where they were at the last ticks, of a few bodies
+/// those of the whole timeline, and all that a tick begins with twice a second: a jump back to an older tick begins at the last of those before it.
 ///
 /// Use it from one thread at a time.
 public final class BodyWorld: SolidWorld {
@@ -86,8 +86,10 @@ public final class BodyWorld: SolidWorld {
 
   private let input: BodyInput
   private let solver: BodySolver
-  /// How many slices stay for short jumps back.
+  /// How many slices stay to go back to.
   private let recent: Int
+  /// What they may take, in bytes, and what the smallest takes.
+  private static let mostSlices = 256 << 20, page = 16 << 10
   private var slices = [Int: BodySlice](), idle = [BodySlice]()
   /// The tick that the GPU has got to, as far as is known, and the last that it was given.
   private var done = 0, sent = 0
@@ -117,7 +119,7 @@ public final class BodyWorld: SolidWorld {
     input = try BodyInput(bodies)
     (count, self.duration, bonds, pushes) = (input.count, duration, input.bonds, input.pushes)
     solver = try BodySolver(input, gravity: gravity, steps: steps, on: device)
-    recent = min(max(8, (256 << 20) / (64 * count)), 128)
+    recent = min(max(8, Self.mostSlices / max(64 * count, Self.page)), duration + 1)
     kept = [(0, solver.start)]
     told = [Self.nothing]
     try load(kept[0])
@@ -354,9 +356,12 @@ public final class BodyWorld: SolidWorld {
     }
     return try BodySlice(64 * count, solver.device)
   }
-  /// Lets go of the slices that are farthest from where it was asked last.
+  /// Lets go of the slices that are farthest from where it was asked last, of many some at a time.
   private func trim() {
-    while slices.count > recent, let farthest = slices.keys.filter({ $0 < done || $0 > sent }).max(by: { abs($0 - asked) < abs($1 - asked) }) { idle.append(slices.removeValue(forKey: farthest)!) }
+    if slices.count > recent + recent / 8 {
+      let far = slices.keys.filter { $0 < done || $0 > sent }.sorted { abs($0 - asked) > abs($1 - asked) }
+      for t in far.prefix(slices.count - recent) { idle.append(slices.removeValue(forKey: t)!) }
+    }
     if idle.count > 2 * BodySolver.ahead { idle.removeFirst(idle.count - 2 * BodySolver.ahead) }
   }
   private func keep(_ state: BodySolver.State) {

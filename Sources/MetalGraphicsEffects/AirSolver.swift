@@ -9,6 +9,9 @@ import os
 import ProfilerRuntime
 import simd
 
+/// The stops that tests of an app ask for: from another package they do not see `GPUWork`.
+enum AirWork { static var stops: OSAllocatedUnfairLock<[Int]> { GPUWork.stops } }
+
 /// Air that flows and carries heat and smoke, worked out on the GPU step by step. docs/Effects.md says how.
 ///
 /// The same box, with the same settings for every step, gives the same bits. Use it from one thread at a time.
