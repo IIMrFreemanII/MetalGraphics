@@ -29,6 +29,10 @@ Smoke, fire and hair are worked out there too, by the same code: `MetalStandIn` 
 New for all: `StudioSettings.quality` says what a path traced picture is for. `SceneGPU` draws the same for both that it has, `reference` and `final`. `KernelProgram` and `KernelMemory` are public: a kernel as Metal text that also runs elsewhere. `OrbitCamera.selectThrough` finds what lies behind a point or a box
 on the processor, `Data.packed(_:)` and `unpacked(_:limit:)` squeeze data, and `SceneImage.png(width:height:grey:bytes:)` makes a PNG of numbers. `SceneBody.root` says which object the assembly of a part is.
 
+### What simulations share
+
+`MetalGraphicsSimulation` is a new module with what the simulations on the GPU share: work in numbered pieces, frames, passes, kernels, and how far places are from solid things. `EffectError` and `SolidField` are now names in `MetalGraphicsEffects` for its `SimulationError` and `SolidField`. Nothing changes for apps.
+
 ### Skies by the hour, studios and lamps with a size
 
 A sky can be worked out from a few numbers and is kept in the scene as these: `StudioWorld.make(_:)` with `.studio(StudioSky)`, a list of soft boxes and dark cards in a dim room, or `.day(DaySky)`

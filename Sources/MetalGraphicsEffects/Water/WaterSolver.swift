@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsSimulation
 #if METAL_STAND_IN
 import MetalStandIn
 #else
@@ -56,8 +57,8 @@ public final class WaterSolver {
   public private(set) var steps = 0
 
   private let device: any MTLDevice
-  private let work: AirWork
-  private let pipelines: AirPipelines
+  private let work: GPUWork
+  private let pipelines: GPUPipelines
   private let residency: any MTLResidencySet
   /// Bytes of what never grows.
   private let fixed: Int
@@ -100,8 +101,8 @@ public final class WaterSolver {
     self.box = box
     self.spray = spray.map { WaterSpray(spray: max(0, $0.spray), foam: max(0, $0.foam), lasts: max(0.05, $0.lasts), most: min(max(1024, $0.most), 1 << 20)) }
     self.device = device
-    work = try AirWork(on: device)
-    pipelines = try AirPipelines.shared(device)
+    work = try GPUWork(on: device)
+    pipelines = try airKernels.pipelines(on: device)
     residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
     frames = try (0..<Self.ahead).map { _ in try AirFrame(device, parts: Self.parts, exact: true) }
     let n = box.grid, all = n.x * n.y * n.z, blocks = all / 512
@@ -354,7 +355,7 @@ public final class WaterSolver {
     var ended = false
     defer { if !ended { encoder.endEncoding() } }
     encoder.barrier(afterQueueStages: [.dispatch, .blit], beforeStages: [.dispatch, .blit], visibilityOptions: .device)
-    let run = AirPass(encoder, frame, pipelines), cells = SIMD3(8, 8, 8 * slots)
+    let run = GPUPass(encoder, frame, pipelines), cells = SIMD3(8, 8, 8 * slots)
     func set(_ list: KeyValuePairs<Int, any MTLBuffer>) { for (i, b) in list { run.table.setAddress(b.gpuAddress, index: i) } }
     func number(_ i: Int, at index: Int) { run.buffer("numbers", index, offset: 4 * i) }
     run.buffer("tank", 0)
@@ -773,7 +774,7 @@ public final class WaterSolver {
     guard let encoder = frame.command.makeComputeCommandEncoder() else { frame.command.endCommandBuffer(); throw EffectError("The GPU takes no more work.") }
     encoder.barrier(afterQueueStages: [.dispatch, .blit], beforeStages: .dispatch, visibilityOptions: .device)
     frame.residency.addAllocation(buffer)
-    let rate = try frame.room("rate", 1, of: Float.self, device), run = AirPass(encoder, frame, pipelines)
+    let rate = try frame.room("rate", 1, of: Float.self, device), run = GPUPass(encoder, frame, pipelines)
     rate[0] = box.cell / lastTime
     run.buffer("rate", 0)
     for (i, b) in [places[turn], ways[turn], buffer].enumerated() { run.table.setAddress(b.gpuAddress, index: i + 1) }
@@ -798,11 +799,11 @@ public final class WaterSolver {
     let box: WaterBox, steps, born, count, next: Int, marks: [Bool], owed: [Double], time: Float
     /// Places, speeds and slopes, one after the other, and then the balls of spray and foam.
     let buffer: (any MTLBuffer)?
-    let made: (by: AirWork, piece: UInt64)?
+    let made: (by: GPUWork, piece: UInt64)?
     public var bytes: Int { buffer?.length ?? 0 }
     /// Whether the GPU has got it done.
     var isWhole: Bool { made.map { $0.by.done >= $0.piece } ?? true }
-    fileprivate init(_ box: WaterBox, _ steps: Int, _ born: Int, _ known: Known, _ owed: [Double], _ time: Float, _ buffer: (any MTLBuffer)?, _ made: (AirWork, UInt64)?) {
+    fileprivate init(_ box: WaterBox, _ steps: Int, _ born: Int, _ known: Known, _ owed: [Double], _ time: Float, _ buffer: (any MTLBuffer)?, _ made: (GPUWork, UInt64)?) {
       (self.box, self.steps, self.born, count, next, marks) = (box, steps, born, known.count, known.next, known.marks)
       (self.owed, self.time, self.buffer) = (owed, time, buffer)
       self.made = made.map { ($0.0, $0.1) }

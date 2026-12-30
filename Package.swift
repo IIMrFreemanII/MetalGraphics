@@ -25,6 +25,7 @@ let package = Package(
     .library(name: "MetalGraphicsSound", targets: ["MetalGraphicsSound"]),
     .library(name: "MetalGraphicsHair", targets: ["MetalGraphicsHair"]),
     .library(name: "MetalGraphicsEffects", targets: ["MetalGraphicsEffects"]),
+    .library(name: "MetalGraphicsSimulation", targets: ["MetalGraphicsSimulation"]),
     .library(name: "MetalGraphicsNodes", targets: ["MetalGraphicsNodes"]),
     .library(name: "MetalGraphicsGeometry", targets: ["MetalGraphicsGeometry"]),
     .library(name: "MetalGraphicsAutomation", targets: ["MetalGraphicsAutomation"]),
@@ -151,6 +152,9 @@ let package = Package(
     // What a machine sounds like, worked out from what its solver does. Optimised in debug builds for the same reason. docs/Sound.md.
     .target(name: "MetalGraphicsSound", dependencies: ["MetalGraphicsMachines"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
     .testTarget(name: "MetalGraphicsSoundTests", dependencies: ["MetalGraphicsSound", "MetalGraphicsMachines"], swiftSettings: swiftSettings),
+    // What the simulations on the GPU share: work in numbered pieces, frames, passes, kernels, and how far places are
+    // from solid things. Optimised in debug builds, as the machines are.
+    .target(name: "MetalGraphicsSimulation", exclude: ["Headless"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
     // Hair: the strands, the groom that grows them and what moves them, on the GPU. No drawing code: the scene
     // renderer draws and traces the strands. Optimised in debug builds, as the machines are. docs/Hair.md.
     .target(name: "MetalGraphicsHair", dependencies: ["MetalGraphicsNodes", "ProfilerRuntime"], exclude: ["Shaders", "Headless"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
@@ -158,9 +162,9 @@ let package = Package(
     .testTarget(name: "MetalGraphicsHairTests", dependencies: ["MetalGraphicsHair", "MetalGraphicsNodes"], exclude: ["Headless"], swiftSettings: swiftSettings),
     // Effects: air that carries smoke, worked out on the GPU, and the graphs that describe effects. No drawing code: the
     // scene renderer draws and traces what comes out. Optimised in debug builds, as the machines are. docs/Effects.md.
-    .target(name: "MetalGraphicsEffects", dependencies: ["MetalGraphicsNodes", "ProfilerRuntime"], exclude: ["Shaders", "Headless"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
+    .target(name: "MetalGraphicsEffects", dependencies: ["MetalGraphicsNodes", "MetalGraphicsSimulation", "ProfilerRuntime"], exclude: ["Shaders"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
             plugins: ["MetalShaders"]),
-    .testTarget(name: "MetalGraphicsEffectsTests", dependencies: ["MetalGraphicsEffects", "MetalGraphicsNodes"], exclude: ["Headless"], swiftSettings: swiftSettings),
+    .testTarget(name: "MetalGraphicsEffectsTests", dependencies: ["MetalGraphicsEffects", "MetalGraphicsNodes", "MetalGraphicsSimulation"], exclude: ["Headless"], swiftSettings: swiftSettings),
     // Nodes and wires as data: kinds with settings and sockets, the graph with its checks and its JSON. Knows neither
     // what the nodes do nor how they are drawn. docs/Operations.md.
     .target(name: "MetalGraphicsNodes", swiftSettings: swiftSettings),
@@ -376,7 +380,8 @@ if headless {
     "MetalGraphicsPhysics": ["MetalExecutor", "KernelProgram"],
     "MetalGraphicsQuads": ["SparseSystem"],
     "MetalGraphicsSound": ["MovieFile", "SoundOutput"],
-    "MetalGraphicsEffects": ["AirPipelines"],
+    "MetalGraphicsEffects": [],
+    "MetalGraphicsSimulation": ["KernelSet"],
     "MetalGraphicsRendering": ["SceneGPU", "RenderViewport", "SurfaceCompute", "MarkPass", "MetalPointGraph", "SmokeLight", "SkidStore", "Skylight", "SceneShaderLibrary", "HairStore", "RainStore",
                                "TestPatternRenderer", "TransformGizmo+Drawing", "Pictures", "DrawnPicture", "Lettering", "CutSurface", "GeometryKernel"],
     // What the models of an app take from the UI, and its commands: other files under the same names.
@@ -407,6 +412,9 @@ if headless {
     case "MetalGraphicsLib", "MetalGraphicsAutomation", "ProfilerRuntime":
       target.path = "Sources/Headless/" + target.name
       if target.name == "MetalGraphicsLib" { target.dependencies = ["ProfilerRuntime"] }
+    case "MetalGraphicsSimulation":
+      target.dependencies.append(.product(name: "MetalStandIn", package: "LinuxSupport"))
+      target.swiftSettings = target.swiftSettings! + [.define("METAL_STAND_IN")]
     case "MetalGraphicsEffects", "MetalGraphicsHair":
       // The same Swift under Metal's names, and the shaders as text. The app brings the GPU.
       target.dependencies.append(.product(name: "MetalStandIn", package: "LinuxSupport"))

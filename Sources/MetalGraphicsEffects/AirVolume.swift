@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsSimulation
 #if METAL_STAND_IN
 import MetalStandIn
 #else
@@ -61,7 +62,7 @@ public final class AirVolume: Equatable, @unchecked Sendable {
   public func finish() throws { if let made { try made.by.wait(for: made.piece) } }
   /// Whether the GPU is known to have written it: false while it is at it, and for good when it was stopped before that.
   public var isWhole: Bool { made.map { $0.piece <= $0.by.done } ?? true }
-  private let made: (by: AirWork, piece: UInt64)?
+  private let made: (by: GPUWork, piece: UInt64)?
 
   let memory: Memory
   /// The picture that this is a later moment of, for what it leaves as it is.
@@ -133,7 +134,7 @@ public final class AirVolume: Equatable, @unchecked Sendable {
   }
 
   init(origin: SIMD3<Float>, cell: Float, cells: SIMD3<Int>, _ memory: Memory, count: Int, fires: Int, points: Int = 0, wind: SIMD3<Float> = .zero, steam: Float = 0, source: AirVolume? = nil,
-       made: (by: AirWork, piece: UInt64)? = nil, release: (@Sendable (Memory) -> Void)? = nil) {
+       made: (by: GPUWork, piece: UInt64)? = nil, release: (@Sendable (Memory) -> Void)? = nil) {
     (self.origin, self.cell, self.cells, self.wind, self.steam) = (origin, cell, cells, wind, steam)
     self.memory = memory
     (self.count, self.fires, self.points, self.source) = (count, fires, points, source)

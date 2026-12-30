@@ -6,6 +6,7 @@ import Metal
 import XCTest
 import simd
 @testable import MetalGraphicsEffects
+import MetalGraphicsSimulation
 
 /// Air that was kept goes on as if nothing had happened, bit for bit; and pictures that are shown a moment later.
 final class AirMomentTests: XCTestCase {
@@ -170,8 +171,8 @@ final class AirMomentTests: XCTestCase {
   func testAPictureThatTheGPUWasStoppedAtSaysSo() throws {
     let box = try AirBox(size: [2, 1, 1], cell: 1.0 / 64), mover = try AirMover(on: device), air = try AirSolver(box, on: device)
     let volume = try AirVolume(box, on: device, density: { max(0, 1 - simd_distance($0, [-0.45, 0.5, 0]) / 0.2) }, speed: { _ in [4, 0, -2] })
-    defer { AirWork.stops.withLock { $0 = [] } }
-    func stop(after pieces: Int) { AirWork.stops.withLock { $0 = [pieces] } }
+    defer { GPUWork.stops.withLock { $0 = [] } }
+    func stop(after pieces: Int) { GPUWork.stops.withLock { $0 = [pieces] } }
     XCTAssertNoThrow(try volume.finish())
     stop(after: 1)
     let first = try mover.moved(volume, by: 0.01), lost = try mover.moved(volume, by: 0.01)

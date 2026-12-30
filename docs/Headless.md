@@ -16,7 +16,7 @@ since both ways have other files in the same targets.
 
 Nothing has moved. `Package.swift` begins with the package as it always was. On Linux, or with `MG_HEADLESS=1`, a block at its end then
 
-- keeps only the targets named there: `MetalGraphicsRendering`, `Geometry`, `Machines`, `Physics`, `Effects`, `Sound`, `Hair`, `Quads`, `Nodes`, `Meshlets`,
+- keeps only the targets named there: `MetalGraphicsRendering`, `Geometry`, `Machines`, `Physics`, `Effects`, `Simulation`, `Sound`, `Hair`, `Quads`, `Nodes`, `Meshlets`,
   `AutomationProtocol`, `AppGraph`, and `MetalGraphicsLib`, `MetalGraphicsAutomation` and `ProfilerRuntime` in another form;
 - leaves out the files that it names for each, which need Metal, a window or a framework of Apple's;
 - takes in the folder `Headless` of each target, which the ordinary build leaves out. A file there stands in for one that is left out, under the same name;
@@ -42,7 +42,7 @@ So a file says `import simd` everywhere.
 ## Writing code that stays in both
 
 - A file that imports `Metal`, `AppKit`, `ImageIO`, `CoreText`, `AVFoundation` or `QuartzCore` has to be left out. Keep what is only thinking in another file; that is why
-  `KernelProgram`, `CutSurface`, `HairStore`, `MarkPass` and others are files of their own. Only `MetalGraphicsEffects` and `MetalGraphicsHair` say `#if METAL_STAND_IN import MetalStandIn`
+  `KernelProgram`, `CutSurface`, `HairStore`, `MarkPass` and others are files of their own. Only `MetalGraphicsSimulation`, `MetalGraphicsEffects` and `MetalGraphicsHair` say `#if METAL_STAND_IN import MetalStandIn`
   instead: what they ask of Metal beyond the names there needs a line in `MetalStandIn` and in `MetalDevice`.
 - A new kernel goes through `KernelProgram` and `KernelMemory` (`MetalGraphicsPhysics`), with numbered buffers. Then it also runs on NVIDIA GPUs.
 - Swift's own `Mutex`, or `NSLock`. `OSAllocatedUnfairLock` is there too.

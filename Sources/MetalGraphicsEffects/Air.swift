@@ -1,11 +1,13 @@
 import Foundation
+import MetalGraphicsSimulation
 import simd
 
-public struct EffectError: LocalizedError, Equatable, Sendable {
-  public let message: String
-  public init(_ message: String) { self.message = message }
-  public var errorDescription: String? { message }
-}
+/// What keeps the air or water from going on.
+public typealias EffectError = SimulationError
+/// What to say about work that the GPU did not finish.
+package func whyStopped(_ error: any Error) -> String { MetalGraphicsSimulation.whyStopped(error) }
+/// How far places are from a solid thing.
+public typealias SolidField = MetalGraphicsSimulation.SolidField
 
 /// Shapes that the air knows, around their middle and upright along y. Lengths in metres.
 public enum AirShape: Equatable, Sendable {

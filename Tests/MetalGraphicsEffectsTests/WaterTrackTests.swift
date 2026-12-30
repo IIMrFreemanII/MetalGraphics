@@ -6,6 +6,7 @@ import Metal
 import XCTest
 import simd
 @testable import MetalGraphicsEffects
+import MetalGraphicsSimulation
 
 /// Water along the timeline: the same at the same tick, however one gets there.
 final class WaterTrackTests: XCTestCase {
@@ -182,10 +183,10 @@ final class WaterTrackTests: XCTestCase {
     let water = try places(calm)
     for pieces in [30, 90, 180] {
       let others = Balls(), track = try track(floats: [1])
-      AirWork.stops.withLock { $0 = [pieces] }
-      defer { AirWork.stops.withLock { $0 = [] } }
+      GPUWork.stops.withLock { $0 = [pieces] }
+      defer { GPUWork.stops.withLock { $0 = [] } }
       for tick in stride(from: 10, through: 200, by: 10) { XCTAssertTrue(try track.go(to: tick, floats: others.floats, input: input)) }
-      XCTAssertEqual(AirWork.stops.withLock { $0 }, [], "it came")
+      XCTAssertEqual(GPUWork.stops.withLock { $0 }, [], "it came")
       XCTAssertEqual(try places(track), water, "\(pieces)")
       XCTAssertEqual(others.poses[200], balls.poses[200])
     }

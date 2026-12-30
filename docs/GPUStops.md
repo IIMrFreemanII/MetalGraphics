@@ -86,7 +86,7 @@ pictures again as it comes by, and `lost` has those where it does not. When it i
 a picture into a file asks `AirVolume.finish()` first, which throws when the picture was lost: `go(to:)` then gives it once more.
 
 Waiting for a `MTLSharedEvent` is not enough to know that work was done. Where a queue signals one after a piece of work that was lost, it gets its number all the same (macOS 27.3),
-and what is in the memory looks like a result. Only the feedback of `commit(_:options:)` tells. `AirWork` keeps both together.
+and what is in the memory looks like a result. Only the feedback of `commit(_:options:)` tells. `GPUWork` keeps both together.
 
 Reading a height map or a sky, and making the smaller sizes of any picture, is done again up to twice, 50 ms later each time (`Pictures.swift`). After three tries it throws "The GPU
 could not read this picture in 3 tries." `ImageDifference.make`, which compares two pictures, uses `createCGImage` and does not notice a stop.

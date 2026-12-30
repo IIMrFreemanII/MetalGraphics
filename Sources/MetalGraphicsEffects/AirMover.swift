@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsSimulation
 #if METAL_STAND_IN
 import MetalStandIn
 #else
@@ -15,8 +16,8 @@ import simd
 /// Use it from one thread at a time.
 public final class AirMover {
   private let device: any MTLDevice
-  private var work: AirWork
-  private let pipelines: AirPipelines
+  private var work: GPUWork
+  private let pipelines: GPUPipelines
   private let frames: [AirFrame]
   private var made = 0
   private let pool = VolumePool()
@@ -27,8 +28,8 @@ public final class AirMover {
 
   public init(on device: any MTLDevice) throws {
     self.device = device
-    work = try AirWork(on: device)
-    pipelines = try AirPipelines.shared(device)
+    work = try GPUWork(on: device)
+    pipelines = try airKernels.pipelines(on: device)
     frames = try (0..<3).map { _ in try AirFrame(device) }
   }
   deinit { work.settle() }
@@ -43,7 +44,7 @@ public final class AirMover {
     if work.stopReason != nil {
       // Whoever has something of that queue is told that it is lost.
       work.settle()
-      work = try AirWork(on: device)
+      work = try GPUWork(on: device)
       for frame in frames { frame.value = 0 }
     }
     made += 1
@@ -72,7 +73,7 @@ public final class AirMover {
     for t in [volume.bricks, volume.pages, speeds] + [volume.fire].compactMap({ $0 }) { frame.residency.addAllocation(t) }
     if let embers = volume.embers { frame.residency.addAllocation(embers) }
     guard let encoder = frame.command.makeComputeCommandEncoder() else { throw EffectError("The GPU takes no more work.") }
-    let run = AirPass(encoder, frame, pipelines), stride = MemoryLayout<Brick>.stride
+    let run = GPUPass(encoder, frame, pipelines), stride = MemoryLayout<Brick>.stride
     try frame.room("later", 1, of: Later.self, device)[0] = Later(cells: SIMD4(SIMD3<Float>(volume.cells), seconds / volume.cell), wind: SIMD4(volume.wind, 0))
     let bricks = try frame.room("bricks", max(1, 3 * list.count), of: Brick.self, device)
     for (i, b) in (smokes + fires + list).enumerated() { bricks[i] = b }
