@@ -163,10 +163,26 @@ final class BodyWorldTests: XCTestCase {
     XCTAssertEqual(try third.bits(at: 300), end)
     XCTAssertEqual(try third.bits(at: 720), try first.bits(at: 720))
     XCTAssertEqual(try third.bits(at: 0), try first.bits(at: 0))
-    // Without waiting.
-    let fourth = try world(bodies)
-    while try !fourth.goAhead(to: 300) { usleep(200) }
-    XCTAssertEqual(try fourth.bits(at: 300), end)
+  }
+  /// Whoever draws gets what is there by then, and it is never another way.
+  func testAdvanceDoesNotWait() throws {
+    let bodies = Scenes.heap(400, side: 6), sure = try world(bodies), world = try world(bodies)
+    var seen = [Int]()
+    while seen.last != 300 {
+      let tick = try world.advance(to: 300, within: 0.002)
+      XCTAssertGreaterThanOrEqual(tick, seen.last ?? 0)
+      XCTAssertEqual(try world.bits(at: tick), try sure.bits(at: tick), "\(tick)")
+      seen.append(tick)
+    }
+    // It takes longer than 2 ms, so there were pictures on the way.
+    XCTAssertGreaterThan(Set(seen).count, 2)
+    XCTAssertEqual(try world.advance(to: 300, within: 0), 300)
+    // Back it begins with what was kept, and beyond the end is the end.
+    let back = try world.advance(to: 90, within: 0)
+    XCTAssertTrue((60...90).contains(back), "\(back)")
+    XCTAssertEqual(try world.bits(at: back), try sure.bits(at: back))
+    XCTAssertEqual(try world.advance(to: 100_000, within: 60), 720)
+    XCTAssertEqual(try world.bits(at: 720), try sure.bits(at: 720))
   }
   /// What was kept and what was let go both come back.
   func testALongTimeline() throws {

@@ -32,6 +32,8 @@ public protocol SolidWorld: AnyObject {
   func push(at tick: Int, _ pushes: [(body: Int, velocity: SIMD3<Float>, spin: SIMD3<Float>)]) throws
   /// Works out the whole timeline.
   func prepare() throws
+  /// Goes towards a tick for at most some seconds, and says to which it got: this one, or an earlier one whose poses are there. For whoever draws while it works on.
+  func advance(to tick: Int, within seconds: Double) throws -> Int
   /// Numbers for whoever asks how it does.
   var retries: Int { get }
   var submissions: Int { get }
@@ -39,7 +41,18 @@ public protocol SolidWorld: AnyObject {
   var allocatedBytes: Int { get }
   var waitMilliseconds: Double { get }
 }
-extension RigidWorld: SolidWorld {}
+extension RigidWorld: SolidWorld {
+  /// It is always waited for.
+  public func advance(to tick: Int, within seconds: Double) throws -> Int { min(tick, duration) }
+}
+
+/// How a scene's solid bodies are worked out by `BodyWorld`.
+public struct BodySettings: Codable, Equatable, Hashable, Sendable {
+  /// How many small steps each tick has: one of `BodyWorld.choices`. More of them carry heavy things on light ones, and take longer.
+  public var steps: Int
+  public init(steps: Int = 4) { self.steps = steps }
+  public var isValid: Bool { BodyWorld.choices.contains(steps) }
+}
 
 /// Solid bodies along a timeline, up to 65,536 of them, worked out on the GPU (docs/Physics.md ▸ Many bodies).
 ///
@@ -52,7 +65,7 @@ public final class BodyWorld: SolidWorld {
   public static let most = BodyInput.most
   /// The most ticks: ten minutes.
   public static let longest = RigidWorld.longest
-  /// How many small steps a tick can have. More of them carry heavy things on light ones.
+  /// How many small steps a tick can have.
   public static let choices = [4, 8, 16]
 
   public private(set) var version = UUID()
@@ -109,6 +122,8 @@ public final class BodyWorld: SolidWorld {
     told = [Self.nothing]
     try load(kept[0])
   }
+  /// Whether these bodies can be worked out, without doing so: throws what the initializer would.
+  public static func validate(_ bodies: [RigidBody]) throws { _ = try BodyInput(bodies) }
   private static let nothing = BodySolver.Numbers(halt: 0, pairs: 0, rows: 0, fresh: 0, deepest: 0, points: 0, known: 0, sunk: 0, levels: 0, left: 0, colors: 0, error: 0, bounces: 0, x: 0, y: 0, z: 0)
 
   // MARK: What it is asked
@@ -137,16 +152,30 @@ public final class BodyWorld: SolidWorld {
     return frees.first { $0.value.contains(k) }.map { $0.key + 1 }
   }
   public func prepare() throws { try reach(duration) }
-  /// Gives work to the GPU as far as `tick`, as much as it takes without waiting. Whether it has got there.
-  @discardableResult public func goAhead(to tick: Int) throws -> Bool {
+  public func advance(to tick: Int, within seconds: Double) throws -> Int {
+    guard tick >= 0 else { throw ComputeError.invalidBatch }
+    if let failure { throw failure }
+    let tick = min(tick, duration), start = DispatchTime.now().uptimeNanoseconds
+    asked = tick
+    if slices[tick] != nil, tick <= done || tick > sent { return tick }
+    if tick <= done { try goBack(to: tick) }
+    while true {
+      try goAhead(to: tick)
+      guard done < tick, Double(DispatchTime.now().uptimeNanoseconds - start) < seconds * 1e9 else { break }
+      Thread.sleep(forTimeInterval: 1e-4)
+    }
+    waitMilliseconds += Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+    return min(tick, done)
+  }
+  /// Gives work to the GPU as far as `tick`, as much as it takes without waiting.
+  public func goAhead(to tick: Int) throws {
     if let failure { throw failure }
     let tick = min(tick, duration)
     while done < tick {
       while let next = pieces.first, solver.isOver(next.piece) { try hear() }
-      guard sent < tick, pieces.count < BodySolver.ahead else { break }
+      guard sent < tick, pieces.count < BodySolver.ahead else { return }
       try send(to: tick)
     }
-    return done >= tick
   }
 
   public func control(at tick: Int, reading indices: [Int], _ compute: ([RigidPose]) throws -> [(body: Int, event: RigidImpulse)]) throws {

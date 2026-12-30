@@ -446,6 +446,8 @@ public struct RenderScene: Equatable, Sendable {
   public var world: StudioWorld?
   /// How much is heard of each kind of sound its machines make.
   public var mix = SoundMix()
+  /// How its solid bodies are worked out. Nil for a scene that was saved before there was a choice: they move as they did then, by `RigidWorld`.
+  public var bodies: BodySettings?
   /// At most `maxLights`.
   public var lights: [SceneLight]
   public var shadowsEnabled: Bool
@@ -495,6 +497,7 @@ public struct RenderScene: Equatable, Sendable {
     var timing: ShotTiming?
     var world: StudioWorld?
     var mix: SoundMix?
+    var bodies: BodySettings?
     var version: Int
     var objects: [SceneObject]
     var lights: [SceneLight]?
@@ -502,11 +505,12 @@ public struct RenderScene: Equatable, Sendable {
     var shadowsEnabled: Bool
     var cameras: [SceneCamera]?
 
-    private enum CodingKeys: String, CodingKey { case timing, world, mix, version, objects, lights, lightDirection, shadowsEnabled, cameras, images }
-    init(timing: ShotTiming?, world: StudioWorld?, mix: SoundMix?, version: Int, objects: [SceneObject], lights: [SceneLight]?, shadowsEnabled: Bool, cameras: [SceneCamera]?) {
+    private enum CodingKeys: String, CodingKey { case timing, world, mix, bodies, version, objects, lights, lightDirection, shadowsEnabled, cameras, images }
+    init(timing: ShotTiming?, world: StudioWorld?, mix: SoundMix?, bodies: BodySettings?, version: Int, objects: [SceneObject], lights: [SceneLight]?, shadowsEnabled: Bool, cameras: [SceneCamera]?) {
       self.timing = timing
       self.world = world
       self.mix = mix
+      self.bodies = bodies
       self.version = version
       self.objects = objects
       self.lights = lights
@@ -523,6 +527,7 @@ public struct RenderScene: Equatable, Sendable {
       timing = try c.decodeIfPresent(ShotTiming.self, forKey: .timing)
       world = try c.decodeIfPresent(StudioWorld.self, forKey: .world)
       mix = try c.decodeIfPresent(SoundMix.self, forKey: .mix)
+      bodies = try c.decodeIfPresent(BodySettings.self, forKey: .bodies)
       version = try c.decode(Int.self, forKey: .version)
       objects = try c.decode([SceneObject].self, forKey: .objects)
       lights = try c.decodeIfPresent([SceneLight].self, forKey: .lights)
@@ -535,6 +540,7 @@ public struct RenderScene: Equatable, Sendable {
       try c.encodeIfPresent(timing, forKey: .timing)
       try c.encodeIfPresent(world, forKey: .world)
       try c.encodeIfPresent(mix, forKey: .mix)
+      try c.encodeIfPresent(bodies, forKey: .bodies)
       try c.encode(version, forKey: .version)
       try c.encode(objects, forKey: .objects)
       try c.encodeIfPresent(lights, forKey: .lights)
@@ -558,7 +564,7 @@ public struct RenderScene: Equatable, Sendable {
     // Read the version before decoding version-specific fields.
     struct Header: Decodable { let version: Int }
     let version = try JSONDecoder().decode(Header.self, from: data).version
-    guard (1...19).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
+    guard (1...20).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
     let decoder = JSONDecoder()
     decoder.userInfo[SceneImages.key] = SceneImages()
     let file = try decoder.decode(FileContents.self, from: data)
@@ -572,6 +578,7 @@ public struct RenderScene: Equatable, Sendable {
     scene.timing = file.timing ?? ShotTiming()
     scene.world = file.world
     scene.mix = file.mix ?? SoundMix()
+    scene.bodies = file.bodies
     scene.cameras = file.cameras ?? []
     try scene.validate()
     var shared=[UUID:AssemblyDefinition]()
@@ -643,7 +650,7 @@ public struct RenderScene: Equatable, Sendable {
   private var contents: FileContents {
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    return FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: isPainted || lights.contains { $0.softness != nil } ? 19 : holdsClouds ? 18 : copiesWholes ? 17 : isPhotographed ? 16 : varies ? 15 : hasLamps ? 14 : !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
+    return FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, bodies: bodies, version: bodies != nil ? 20 : isPainted || lights.contains { $0.softness != nil } ? 19 : holdsClouds ? 18 : copiesWholes ? 17 : isPhotographed ? 16 : varies ? 15 : hasLamps ? 14 : !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
   }
   /// Each picture is written once, whatever shows it.
   private func encoder(sharingPictures: Bool) -> JSONEncoder {
@@ -680,6 +687,7 @@ public struct RenderScene: Equatable, Sendable {
     try validateGrasps()
     if let world, !world.strength.isFinite || world.strength < 0 || !world.rotation.isFinite || world.image?.valid == false { throw FileError(message: "Invalid environment.") }
     try world?.made?.validate()
+    if let bodies, !bodies.isValid { throw FileError(message: "Invalid small steps for its solid bodies.") }
     if let backdrop = world?.backdrop, !backdrop.isValid { throw FileError(message: "Invalid backdrop.") }
     if let problem = world?.mist?.problem { throw FileError(message: "Invalid mist: \(problem)") }
     if let problem = world?.photo?.problem { throw FileError(message: "Invalid photograph: \(problem)") }
