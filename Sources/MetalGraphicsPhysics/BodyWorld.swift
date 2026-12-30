@@ -173,9 +173,10 @@ public final class BodyWorld: SolidWorld {
   public func goAhead(to tick: Int) throws {
     if let failure { throw failure }
     let tick = min(tick, duration)
-    while done < tick {
+    // No more than that at once, for there are GPUs whose queue only takes work when it has done some (docs/Physics.md ▸ On other GPUs).
+    for _ in 0..<BodySolver.ahead {
       while let next = pieces.first, solver.isOver(next.piece) { try hear() }
-      guard sent < tick, pieces.count < BodySolver.ahead else { return }
+      guard done < tick, sent < tick, pieces.count < BodySolver.ahead else { return }
       try send(to: tick)
     }
   }
