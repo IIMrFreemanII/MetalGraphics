@@ -60,11 +60,23 @@ public struct SceneSurroundings: Equatable, Sendable {
     let held = held(objects)
     return Set(objects.lazy.filter { $0.physics?.mass != 0 && takes($0, held) }.map(\.id))
   }
-  /// Whether the first vehicle of a scene goes among its solid bodies: when these are worked out as they are drawn, and one of them is more than its own solver takes.
+  /// Whether the first vehicle of a scene goes among its solid bodies: when these are worked out as they are drawn, one of them is more than its own solver takes, and it has something solid to run
+  /// into them with.
   public static func goesAmong(_ bodies: BodySettings?, _ objects: [SceneObject]) -> Bool {
-    guard bodies?.asShown == true, let host = host(objects), !objects.contains(where: { $0.rig?.kind == .workcell }) else { return false }
+    guard bodies?.asShown == true, let host = objects.first(where: { $0.assembly?.definition.isVehicle == true }), !objects.contains(where: { $0.rig?.kind == .workcell }),
+          host.assembly?.definition.machine?.model.chassis?.solids.contains(where: isSolid) == true else { return false }
     let held = held(objects), copied = Set(objects.lazy.flatMap { $0.copies.lazy.map(\.of) })
-    return objects.contains { $0.id != host && $0.physics != nil && (!takes($0, held) || copied.contains($0.id)) }
+    return objects.contains { $0.id != host.id && $0.physics != nil && (!takes($0, held) || copied.contains($0.id)) }
+  }
+  /// Whether points can be the corners of a body: they do not all lie in a plane.
+  private static func isSolid(_ p: [SIMD3<Double>]) -> Bool {
+    guard p.count > 3 else { return false }
+    func far(_ how: (SIMD3<Double>) -> Double) -> SIMD3<Double> { p.max { how($0) < how($1) }! }
+    let a = far { simd_distance_squared($0, p[0]) }, b = far { simd_distance_squared($0, a) }, long = simd_distance(a, b)
+    guard long > 1e-3 else { return false }
+    let c = far { simd_length_squared(simd_cross($0 - a, b - a)) }, n = simd_cross(b - a, c - a)
+    guard simd_length(n) > 1e-3 * long * long else { return false }
+    return p.contains { abs(simd_dot($0 - a, simd_normalize(n))) > 1e-3 * long }
   }
   /// What joints hang on.
   private static func held(_ objects: [SceneObject]) -> Set<UUID> { objects.reduce(into: []) { all, o in o.physics?.joints.forEach { all.insert($0.target) } } }

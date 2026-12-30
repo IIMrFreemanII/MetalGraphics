@@ -42,6 +42,8 @@ public final class MachineRun: @unchecked Sendable {
   private let felt, shown: [Int]
   /// What others did to it on the way from each tick to the next, as far as it was led. Nil for one that goes on by itself.
   private var blows: [MachineBlow]?
+  /// Whether it only gets on when it is taken.
+  public let isLed: Bool
   /// What was near its wheels then, at those ticks at which anything was.
   private var nears = [Int: [MachineNear]]()
   /// How the tick after the last known one ends as it was tried with these: that is how it goes when nothing else touches the vehicle.
@@ -49,14 +51,18 @@ public final class MachineRun: @unchecked Sendable {
   private lazy var spare = UnsafeMutablePointer<Double>.allocate(capacity: size)
   /// All that a vehicle weighs, in kg, where the middle of that is and how hard it is to turn about it, in the space of its frame as it is drawn. Nil for what does not drive.
   public let whole: (mass: Double, center: SIMD3<Double>, inertia: simd_double3x3)?
+  /// The level ground that a vehicle has wherever nothing is marked as that: how high it lies along `up`, against the pull of its weight. Where it begins on something marked that is a floor far
+  /// below. Nil for what does not drive.
+  public let level: (height: Double, up: SIMD3<Double>)?
 
   public init(_ model: MachineModel, controls: Controls? = nil, led: Bool = false) throws {
     self.model = model
-    blows = led ? [] : nil
+    (blows, isLed) = (led ? [] : nil, led)
     solver = try MachineGroup(model)
     width = max(1, model.controls.count)
     size = solver.stateSize
     whole = solver.chassis?.whole
+    level = solver.chassis.map { ($0.ground.level, $0.ground.up) }
     felt = model.controls.indices.filter { !model.drawn.contains($0) }
     shown = model.drawn
     breathes = model.couplings.contains { if case .cylinder = $0 { true } else { false } }

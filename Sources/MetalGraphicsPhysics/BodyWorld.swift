@@ -339,6 +339,8 @@ public final class BodyWorld: SolidWorld {
     hung.removeAll { $0.tick >= tick }
     through = min(through, tick)
     for guest in guests { try guest.solver.forget(after: tick) }
+    // One that begins another way, as with more speed, does so at the first tick already.
+    seated = nil
     owns.removeLast(max(0, owns.count - 1 - tick))
     shoves.removeLast(max(0, shoves.count - tick))
     if done > tick { try load(kept.last!) }

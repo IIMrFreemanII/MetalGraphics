@@ -14,6 +14,7 @@ private final class Lump: GuestSolver {
   init(_ mass: Double, _ inertia: D, _ start: BodyMotion, push: @escaping (BodyMotion) -> (force: D, moment: D) = { _ in (.zero, .zero) }) {
     (self.mass, self.inertia, self.push, ways) = (mass, inertia, push, [start])
   }
+  func begin(_ start: BodyMotion) { (ways, blows) = ([start], []) }
   func motion(at tick: Int) throws -> BodyMotion { ways[tick] }
   func go(from tick: Int, with blow: BodyBlow) throws {
     guard tick == ways.count - 1 else {
@@ -201,6 +202,20 @@ final class BodyGuestTests: XCTestCase {
     XCTAssertEqual(Array(b.ways.prefix(101)), a.ways)
     XCTAssertNotEqual(try played.bits(at: 240), bits[239])
     XCTAssertEqual(try played.bits(at: 100), bits[99])
+  }
+  /// What is steered another way before it has got anywhere begins as it does then, also when its first tick has to be given again because a wall gave way in that.
+  func testItMayBeginAnotherWay() throws {
+    let wall = Scenes.wall(8, 10), ties = Scenes.ties(wall, 3e5), fast = BodyMotion([0, 0.6, -2.1], speed: [0, 0, 25]), slow = BodyMotion([0, 0.6, -2.1], speed: [0, 0, 12])
+    func made(_ start: BodyMotion) throws -> (BodyWorld, Lump) {
+      let one = lump(1500, start, push: springs(1500, 0.6))
+      return (try world(wall + [hull(V(start.place))], one, ties: ties), one)
+    }
+    let (first, one) = try made(fast), (other, _) = try made(slow)
+    try first.goAhead(to: 1)
+    one.begin(slow)
+    try first.changed(after: 0)
+    XCTAssertGreaterThan(first.retries, 0, "Its first tick had to be given again.")
+    for tick in [1, 2, 60] { XCTAssertEqual(try first.bits(at: tick), try other.bits(at: tick), "\(tick)") }
   }
   func testWhatIsNoGuest() throws {
     let one = lump(1500, BodyMotion([0, 0.7, 0]))

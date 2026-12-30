@@ -10,6 +10,8 @@ public final class VehicleGuest: GuestSolver {
   public let run: MachineRun
   /// The solids of its frame where it is drawn, for the world that it goes into.
   public let bodies: [RigidBody]
+  /// The level ground that it has wherever nothing is marked as that, for whatever else falls there.
+  public let level: RigidBody
   private let place: VehiclePlace, middle: SIMD3<Double>
   /// How its frame is drawn in the scene, and how its own axes are turned in that, around which it turns evenly.
   private let facing, axes: simd_quatd, size: Double
@@ -20,7 +22,7 @@ public final class VehicleGuest: GuestSolver {
 
   /// Nil for what does not go among them: only the first vehicle of a scene does, and only where its own solver cannot take them (`SceneSurroundings.goesAmong`).
   public init?(_ pose: AssemblyPose) {
-    guard pose.surroundings.isAmongBodies, let run = pose.run, let all = run.whole, let place = pose.stood, let chassis = run.model.chassis else { return nil }
+    guard pose.surroundings.isAmongBodies, let run = pose.run, let all = run.whole, let flat = run.level, let place = pose.stood, let chassis = run.model.chassis else { return nil }
     (self.run, self.place) = (run, place)
     let own = BodyGuest.axes(of: all.inertia), scale = place.root.scale
     size = Double(cbrt(abs(scale.x * scale.y * scale.z)))
@@ -34,6 +36,8 @@ public final class VehicleGuest: GuestSolver {
                        settings: RigidSettings(mass: 1))
     }
     guard !bodies.isEmpty else { return nil }
+    level = RigidBody(id: AssemblyDefinition.objectID(of: "@level", in: pose.rootID), shape: .plane, position: SIMD3<Float>(place.outside(flat.up * flat.height)),
+                      rotation: simd_quatf(from: [0, 1, 0], to: SIMD3<Float>(facing.act(flat.up))), settings: RigidSettings(mass: 0))
     // Nobody has told it yet what happens in this world.
     run.forget(after: 0)
     _ = run.changed(since: &seen)

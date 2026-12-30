@@ -117,6 +117,36 @@ final class VehicleGuestTests: XCTestCase {
     XCTAssertFalse(pose.fits(SceneSurroundings(of: car, in: [slab, car, second], bodies), at: car.transform))
     XCTAssertNotNil(VehicleGuest(pose))
     XCTAssertNil(VehicleGuest(try AssemblyPose(car.assembly!, root: car, among: SceneSurroundings(of: car, in: [car, free], bodies))))
+    // One with nothing solid to run into them with stays as it is.
+    var bare = car
+    bare.assembly = try AssemblyInstance(AssemblyDefinition(source: "", recipe: ChassisRecipeTests.car(.init(speed: 14))))
+    XCTAssertFalse(SceneSurroundings.goesAmong(bodies, [bare, free, brick]))
+    XCTAssertEqual(SceneSurroundings.loose(in: [bare, free, brick], bodies), [free.id])
+  }
+  /// What falls beside it lies as high as it stands itself, however it is placed. When it begins on something that is marked as ground, there is only a floor far below.
+  func testWhereItsLevelGroundIs() throws {
+    let brick = thing("brick", [1, 1, 0], held), bodies = BodySettings()
+    func level(_ place: SceneTransform, _ more: [SceneObject] = []) throws -> RigidBody {
+      let car = try vehicle(at: place), pose = try AssemblyPose(car.assembly!, root: car, among: SceneSurroundings(of: car, in: [car, brick] + more, bodies)), guest = try XCTUnwrap(VehicleGuest(pose))
+      XCTAssertTrue(guest.run.isLed)
+      return guest.level
+    }
+    func up(_ b: RigidBody) -> V { b.rotation.act([0, 1, 0]) }
+    let plain = try level(SceneTransform(position: [2, 0, 5], rotation: [0, 90, 0]))
+    XCTAssertEqual(plain.shape, .plane)
+    XCTAssertEqual(plain.settings.mass, 0)
+    XCTAssertEqual(plain.position.y, 0, accuracy: 1e-5)
+    XCTAssertLessThan(distance(up(plain), [0, 1, 0]), 1e-5)
+    XCTAssertEqual(try level(SceneTransform(position: [2, 0.7, 5], rotation: [0, 30, 0], scale: [2, 2, 2])).position.y, 0.7, accuracy: 1e-5)
+    let tipped = try level(SceneTransform(position: [0, 1, 0], rotation: [0, 0, 10]))
+    XCTAssertLessThan(distance(up(tipped), V(-sin(Float.pi / 18), cos(Float.pi / 18), 0)), 1e-5)
+    XCTAssertEqual(dot(tipped.position - V(0, 1, 0), up(tipped)), 0, accuracy: 1e-5)
+    // A road beside it, and one under all its wheels.
+    var road = thing("road", [40, -0.5, 0]) { $0.mass = 0 }
+    road.transform.scale = [30, 1, 30]
+    XCTAssertEqual(try level(SceneTransform(position: [0, 0, 5]), [road]).position.y, -1, accuracy: 1e-5)
+    road.transform.position.x = 0
+    XCTAssertEqual(try level(SceneTransform(position: [0, 0, 5]), [road]).position.y, -21, accuracy: 1e-4)
   }
 
   func testItDrivesAsAloneWhereItTouchesNothing() throws {
