@@ -1,0 +1,97 @@
+#pragma once
+#include <metal_stdlib>
+using namespace metal;
+// What the shaders of solid bodies share. Metres, seconds, kilograms.
+//
+// A body is four rows of four numbers, and each row lies together for all bodies: its place with 1 over its mass, its turn, its speed with its friction, its spin with its bounce. What
+// stands has 0 there for its mass. What a group holds together has its own 1 over the mass below 0 and moves with the body that stands for the group, its owner.
+//
+// The numbers that never change (`dims`) are four rows too: its size (radius and half the length, or half the sides) with 1 over its mass; 1 over how hard it is to turn around its own
+// axes, with the farthest it reaches from its middle; where it lies in its owner, with the owner's number; and how it is turned in it. For an owner the third has how hard a hit it takes in
+// m/s and what the group weighs.
+namespace bodies {
+constant uint PLANE=0, BALL=1, CAPSULE=2, BOX=3, HULL=4, GROUP=5;
+constant float NEAR=0.002f;       // what is this close touches
+constant float SINK=0.0002f;      // how far things that rest lie in each other: so they do not lose touch
+constant float FAR=1e30f;
+constant uint NONE=0xffffffffu;
+constant uint LAST=31;            // the colour of the pairs that found none, which one thread solves
+constant uint PALE=63;            // no colour yet
+
+struct World {
+  uint4 count;    // bodies, the first that stands for a group, planes, places in the table of cells (a power of two)
+  uint4 room;     // for pairs and for rows; how many colours are sent; how many joints there are
+  float4 pull;    // gravity in m/s², and the length of a small step in seconds
+  float4 soft;    // how much of an overlap goes in a second, the shares of the mass and of the last push; how fast things are pushed apart at most
+  float4 loose;   // the same for joints
+  float4 grid;    // the side of a cell of the middle size, 1 over it, and the length of a tick in seconds
+  uint4 pushes;   // how many bodies are pushed in this tick, and which tick of its piece this is
+};
+// What is counted in a tick. All but the first begins at 0 every time.
+constant uint HALT=0;             // why nothing goes on: then the bodies and the rows that the tick began with are as they were
+constant uint PAIRS=1, ROWS=2, FRESH=3, DEEP=4, POINTS=5, KNOWN=6, SUNK=7, LEVELS=8, LEFT=9, COLOURS=10, ERROR=11, BOUNCES=12, NUMBERS=16;
+constant uint MORE_PAIRS=1, MORE_ROWS=2, MORE_COLOURS=4, BREAKS=8, LOST=16;
+// How a row or a joint is solved: what pushed before once more, with a push out of each other, without it, and what bounces.
+constant uint REST=0, AGAIN=1, APART=2, BOUNCE=3;
+// Which kernels are sent in sizes that are counted: for all pairs, all rows, the new rows, and each colour, a second time for what bounces.
+constant uint OF_PAIRS=0, OF_ROWS=1, OF_FRESH=2, OF_COLOURS=3, OF_BOUNCES=35, SIZES=67;
+
+// Two bodies that touch, in up to four points. Those that touch in more have a second row. The next tick begins with it.
+struct Row {
+  uint4 code;     // the two that move, 16 bits each; the two that touch, the other way round in a second row; see below; and all pushes of the tick along the normal, in N·s
+  float4 normal;  // from the second to the first, and the friction
+  float4 push[4]; // along the surface, and along the normal, of one small step
+};
+// The third number of its code: how many points, which of them pushed in this tick, its colour, and how much it bounces in 65535ths.
+static inline uint pointsOf(uint z) { return z&7; }
+static inline uint colourOf(uint z) { return z>>8&63; }
+static inline uint coloured(uint z,uint c) { return (z&0xffffc0ffu)|c<<8; }
+// Where its points are, for this tick alone.
+struct Arms {
+  float4 ra[4];   // from the middle of the first to the point, and how far apart they were there when the tick began
+  float4 rb[4];   // the same from the second, and how fast they came apart there when they met
+};
+// Where the points of a row lie in both bodies, in parts of how far these reach: by that they are known again a tick later.
+struct Marks { half4 a[4],b[4]; };
+
+static inline float3 turn(float4 q,float3 v) { return v+2*cross(q.xyz,cross(q.xyz,v)+q.w*v); }
+static inline float4 back(float4 q) { return float4(-q.xyz,q.w); }
+static inline float4 times(float4 a,float4 b) { return float4(a.xyz*b.w+b.xyz*a.w+cross(a.xyz,b.xyz),a.w*b.w-dot(a.xyz,b.xyz)); }
+// The turn that leads from q to p, by the shorter way.
+static inline float4 between(float4 p,float4 q) { float4 d=times(p,back(q)); return d.w<0 ? -d : d; }
+static inline float4 turned(float4 q,float3 by) { return normalize(q+0.5f*times(float4(by,0),q)); }
+static inline float3 unit(float3 v,float3 other) { float l=length(v); return l>1e-7f ? v/l : other; }
+static inline float3 beside(float3 n) { return normalize(cross(n,abs(n.x)<0.8f ? float3(1,0,0) : float3(0,1,0))); }
+// 1 over how hard a body is to turn, around the axes of the world.
+static inline float3x3 turning(float4 q,float3 d) {
+  float3 x=turn(q,float3(1,0,0)), y=turn(q,float3(0,1,0)), z=turn(q,float3(0,0,1));
+  float3 u=x*d.x, v=y*d.y, w=z*d.z;
+  return float3x3(u*x.x+v*y.x+w*z.x,u*x.y+v*y.y+w*z.y,u*x.z+v*y.z+w*z.z);
+}
+static inline uint ownerOf(uint i,uint n,device const float4* s,device const float4* dims) { return s[i].w<0 ? uint(dims[2*n+i].w) : i; }
+// One to one on 32 bits, and 0 only for 0.
+static inline uint shuffle(uint x) { x^=x>>16; x*=0x7feb352du; x^=x>>15; x*=0x846ca68bu; return x^(x>>16); }
+// By their bits: the compiler takes it that no number is endless.
+static inline bool isLost(float4 v) { return any((as_type<uint4>(v)&0x7f800000u)==0x7f800000u); }
+static inline bool isHalted(device atomic_uint* ctl) { return atomic_load_explicit(ctl+HALT,memory_order_relaxed)!=0; }
+
+// A body while it is pushed.
+struct Mover { float3 v,w; float m; float3x3 turns; };
+static inline Mover moverOf(uint i,uint n,device const float4* s,device const float4* dims) {
+  Mover b;
+  b.v=s[2*n+i].xyz; b.w=s[3*n+i].xyz; b.m=s[i].w;
+  if(b.m>0) b.turns=turning(s[n+i],dims[n+i].xyz); else b.turns=float3x3(0.0f);
+  return b;
+}
+static inline void leave(thread const Mover& b,uint i,uint n,device float4* s) { if(b.m>0) { s[2*n+i].xyz=b.v; s[3*n+i].xyz=b.w; } }
+static inline void push(thread Mover& a,thread Mover& b,float3 ra,float3 rb,float3 f) {
+  a.v+=a.m*f; a.w+=a.turns*cross(ra,f);
+  b.v-=b.m*f; b.w-=b.turns*cross(rb,f);
+}
+static inline float3 speedAt(thread const Mover& a,thread const Mover& b,float3 ra,float3 rb) { return a.v+cross(a.w,ra)-b.v-cross(b.w,rb); }
+// How much faster they go apart at a point, along d, by a push of 1 N·s there.
+static inline float gives(thread const Mover& a,thread const Mover& b,float3 ra,float3 rb,float3 d) {
+  float3 x=cross(ra,d),y=cross(rb,d);
+  return max(a.m+b.m+dot(x,a.turns*x)+dot(y,b.turns*y),1e-10f);
+}
+}

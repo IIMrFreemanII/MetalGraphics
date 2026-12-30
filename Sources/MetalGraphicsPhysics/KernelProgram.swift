@@ -5,7 +5,7 @@ import os
 /// Memory that the processor and a kernel both see.
 public final class KernelMemory: @unchecked Sendable {
   public let buffer: any MTLBuffer
-  fileprivate init(_ buffer: any MTLBuffer) { self.buffer = buffer }
+  init(_ buffer: any MTLBuffer) { self.buffer = buffer }
   public var contents: UnsafeMutableRawPointer { buffer.contents() }
   public var length: Int { buffer.length }
 }

@@ -58,7 +58,7 @@ open class GPUFrame: @unchecked Sendable {
   /// Memory that the CPU writes, kept from one time to the next. What was in it is lost when it has to grow.
   package func room<T>(_ name: String, _ count: Int, of type: T.Type, _ device: any MTLDevice) throws -> UnsafeMutablePointer<T> {
     let bytes = count * MemoryLayout<T>.stride
-    if (buffers[name]?.length ?? 0) < bytes {
+    if (buffers[name]?.length ?? -1) < bytes {
       guard let made = device.makeBuffer(length: max(256, bytes + bytes / 2), options: .storageModeShared) else { throw SimulationError("There is no memory for this work on the GPU.") }
       if let old = buffers[name] { residency.removeAllocation(old) }
       buffers[name] = made

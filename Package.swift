@@ -144,7 +144,10 @@ let package = Package(
     // Compiles a target's `Shaders/*.metal` into `default.metallib`.
     .plugin(name: "MetalShaders", capability: .buildTool()),
 
-    .target(name: "MetalGraphicsPhysics", exclude: ["Headless"], swiftSettings: swiftSettings),
+    // Solid bodies, machines and their motion, on the GPU. Optimised in debug builds for the same reason as the machines below. docs/Physics.md.
+    .target(name: "MetalGraphicsPhysics", dependencies: ["MetalGraphicsSimulation"], exclude: ["Shaders", "Headless"], swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))],
+            plugins: ["MetalShaders"]),
+    .testTarget(name: "MetalGraphicsPhysicsTests", dependencies: ["MetalGraphicsPhysics", "MetalGraphicsSimulation"], exclude: ["Headless"], swiftSettings: swiftSettings),
     // The solver behind gears and engines: thousands of tiny steps a frame, on the CPU in double precision.
     // Optimised in debug builds too, where it would otherwise be far slower than real time. docs/Machines.md.
     .target(name: "MetalGraphicsMachines", swiftSettings: swiftSettings + [.unsafeFlags(["-O"], .when(configuration: .debug))]),
@@ -391,6 +394,7 @@ if headless {
   let tests: [String: [String]] = [
     "AppGraphTests": [], "MetalGraphicsMachinesTests": [], "MetalGraphicsGeometryTests": [], "MetalGraphicsQuadsTests": [],
     "MetalGraphicsSoundTests": ["MovieFileTests", "SoundOutputTests"], "MetalGraphicsHairTests": ["HairFibreTests", "NewCook"], "MetalGraphicsEffectsTests": [],
+    "MetalGraphicsPhysicsTests": [],
   ]
   left.merge(tests) { a, _ in a }
   package.targets.removeAll { left[$0.name] == nil }
@@ -415,13 +419,13 @@ if headless {
     case "MetalGraphicsSimulation":
       target.dependencies.append(.product(name: "MetalStandIn", package: "LinuxSupport"))
       target.swiftSettings = target.swiftSettings! + [.define("METAL_STAND_IN")]
-    case "MetalGraphicsEffects", "MetalGraphicsHair":
+    case "MetalGraphicsEffects", "MetalGraphicsHair", "MetalGraphicsPhysics":
       // The same Swift under Metal's names, and the shaders as text. The app brings the GPU.
       target.dependencies.append(.product(name: "MetalStandIn", package: "LinuxSupport"))
       target.swiftSettings = target.swiftSettings! + [.define("METAL_STAND_IN")]
       target.exclude.removeAll { $0 == "Shaders" }
       target.resources = [.copy("Shaders")]
-    case "MetalGraphicsEffectsTests", "MetalGraphicsHairTests":
+    case "MetalGraphicsEffectsTests", "MetalGraphicsHairTests", "MetalGraphicsPhysicsTests":
       target.dependencies.append(.product(name: "MetalStandIn", package: "LinuxSupport"))
       target.swiftSettings = target.swiftSettings! + [.define("METAL_STAND_IN")]
       if gpu != nil {

@@ -62,8 +62,8 @@ final class RigidBondTests: XCTestCase {
     XCTAssertTrue(try low.evaluate(at: 720).bodies[1...8].allSatisfy(\.isHeld))
   }
 
-  /// A vase of 50 pieces falls a metre, breaks as it lands, and every piece comes to rest.
-  func testAVaseBreaksAndItsPiecesComeToRest() throws {
+  /// A vase of 50 pieces, a metre up.
+  func vase() throws -> [RigidBody] {
     func made(_ kind: OperationKind, _ settings: [String: WiredValue], _ mesh: PolyMesh) throws -> PolyMesh {
       try kind.perform(OperationInput(GeometryNode(id: kind.rawValue, kind: kind, settings: settings), mesh))
     }
@@ -71,11 +71,14 @@ final class RigidBondTests: XCTestCase {
     let outside = try made(.revolve, ["segments": .number(48), "caps": .flag(false)], line).welded(within: 0.0015)
     let vase = try made(.shell, ["thickness": .number(0.009)], outside)
     let pieces = try made(.fracture, ["pieces": .number(50)], vase).pieces()
-    let bodies = pieces.map { p -> RigidBody in
+    return pieces.map { p -> RigidBody in
       let box = p.bounds, c = (box.min + box.max) / 2
       return RigidBody(shape: .convex(hull(p.positions.map { $0 - c }, 12)), position: c + [0, 1, 0], settings: .init(mass: Float(2 * p.volume / vase.volume)))
     }
-    let world = try RigidWorld([floor] + held(bodies, 1))
+  }
+  /// It falls, breaks as it lands, and every piece comes to rest.
+  func testAVaseBreaksAndItsPiecesComeToRest() throws {
+    let bodies = try vase(), world = try RigidWorld([floor] + held(bodies, 1))
     try world.prepare()
     XCTAssertEqual(try XCTUnwrap(world.broken(world.bonds[0])), 54, accuracy: 2)
     let end = try world.evaluate(at: 720).bodies[1...50]
@@ -85,6 +88,18 @@ final class RigidBondTests: XCTestCase {
     // The same again.
     let again = try RigidWorld([floor] + held(bodies, 1)).evaluate(at: 720).bodies[1...50]
     XCTAssertEqual(end.map(\.position), again.map(\.position))
+  }
+
+  /// The solver for many bodies has nothing that puts pieces to sleep: they come to rest by themselves, those on five corners too.
+  func testTheVaseAmongManyBodies() throws {
+    guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.metal4) else { throw XCTSkip("Needs a GPU with Metal 4.") }
+    let bodies = try vase(), world = try BodyWorld([floor] + held(bodies, 1), duration: 1440, on: device)
+    try world.prepare()
+    XCTAssertEqual(try XCTUnwrap(world.broken(world.bonds[0])), 54, accuracy: 2)
+    let pieces = try world.evaluate(at: 720).bodies[1...50], later = try world.evaluate(at: 1440).bodies[1...50]
+    XCTAssertLessThan(pieces.map { length($0.velocity) }.max()!, 0.002)
+    XCTAssertLessThan(zip(pieces, later).map { distance($0.position, $1.position) }.max()!, 0.0005)
+    XCTAssertGreaterThan(pieces.map(\.position.y).min()!, 0)
   }
 
   /// Two groups; a ball breaks the one it hits, and wakes what sleeps.

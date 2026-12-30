@@ -1,4 +1,5 @@
 import Foundation
+import MetalStandIn
 
 /// What runs the kernels of physics and motion on a machine without Metal: a GPU of another maker, whose program puts itself in here at its start.
 /// It gets them as they are written, in Metal's language.
@@ -20,12 +21,15 @@ public nonisolated(unsafe) var kernelMachine: (any KernelMachine)?
 public final class KernelMemory: @unchecked Sendable {
   public let contents: UnsafeMutableRawPointer
   public let length: Int
-  private let machine: any KernelMachine
+  /// Whose memory it is.
+  private let machine: (any KernelMachine)?, buffer: (any MTLBuffer)?
   fileprivate init(_ bytes: Int, _ machine: any KernelMachine) throws {
-    (self.machine, length) = (machine, bytes)
+    (self.machine, buffer, length) = (machine, nil, bytes)
     contents = try machine.memory(bytes)
   }
-  deinit { machine.free(contents) }
+  /// To read from, once the GPU is done with it: who writes to it asks the buffer for its contents each time.
+  init(_ buffer: any MTLBuffer) { (machine, self.buffer, contents, length) = (nil, buffer, buffer.contents(), buffer.length) }
+  deinit { machine?.free(contents) }
 }
 
 /// The kernel `evaluate` of a Metal source with the memory it works on, as `KernelProgram.swift` runs it with Metal.
