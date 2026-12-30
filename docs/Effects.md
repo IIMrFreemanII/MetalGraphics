@@ -251,7 +251,7 @@ scene.wetness = SceneWetness(tops: tops, depths: track.depths, film: track.film(
 
 - **`RainFall`** has as many drops of each size as [Marshall and Palmer](https://en.wikipedia.org/wiki/Raindrop_size_distribution) counted, and each falls as fast as Atlas and others measured in 1973. Where the drops are follows from the time alone,
   so that nothing is simulated or kept. They are made for the camera when a picture is drawn, up to 14 m away: far ones are fewer and larger, and each stands for those left out, so that the light they bend stays the same.
-- **`TopMap`** is what lies under the open sky, as heights in a grid. A drop ends there, with a splash, and under a roof it is dry.
+- **`TopMap`** is what lies under the open sky, as heights in a grid. A drop ends there, with a splash, and under a roof it is dry. `cover(boxes:_:_:)` takes many boxes at once, as pieces that fall: 65,536 in 2 ms.
 - **A drop in a picture** is a streak as long as it falls while the shutter is open, and there for only a part of that time, so it is faint. `strength` makes it plainer.
 - **`ThinWater`** is what lies on the tops, tenths of a millimetre up to centimetres deep. It runs downhill as a film does, or as shallow water where it is deeper (Manning), soaks in or runs over the edge, and stays in the hollows. `uneven` is how deep
   these are. `ThinTrack` takes it along a timeline in steps of 4 ticks, the same bit for bit however one gets to a tick. With a `pace` of more than 1 it gathers and runs together that many times faster than in truth.

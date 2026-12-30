@@ -204,9 +204,10 @@ steers; back at 0 they hold the new direction.
 - **An explosion of the scene throws loose things** that lie around the vehicle (`MachineWorld.bursts`, [Effects.md](Effects.md#fireballs-and-sparks)). The vehicle itself does not feel it.
 - **A mass makes it loose:** it falls, slides, rolls, stacks and is knocked over, and pushes back at the vehicle. A box, a ball, or the
   shape without dents around a mesh, of 64 points at most. `velocity`, `angular` and `impulses` count. `strewn` on the pose has where each is.
-- **What hangs on joints**, or is held together with others (`RigidBond`), stays with the scene's `SolidWorld` ([Physics.md](Physics.md)): a vehicle goes through it. What it hangs on is ground for both, if its mass is
-  0. Loose things go to the scene's first vehicle; every vehicle stands on the ground. With a workcell in the scene, the `RigidWorld`
-  keeps all of them. `SceneSurroundings.loose(in:)` has the ones a vehicle takes, so that nothing else moves them.
+- **What its own solver does not take** is the scene's `SolidWorld`'s ([Physics.md](Physics.md)): things on joints, held together, in pieces or copied, and what moves by itself. In a scene with `BodySettings.asShown` the first
+  vehicle then goes among all of the scene's solid bodies ([below](#among-solid-bodies)), and `isAmongBodies` says so. In older scenes, and beside a workcell, it goes through them.
+- Loose things go to the scene's first vehicle; every vehicle stands on the ground. `SceneSurroundings.loose(in:_:)` has the ones a vehicle takes, so that nothing else moves them: none when it goes
+  among the bodies itself.
 - They are part of the machine's state at every tick, so any tick can be shown and always looks the same.
 - `validate()` throws what cannot be, by the object's name. `ground(from:along:level:)` is where a ray meets the ground, for a hand
   that draws a path on it.
@@ -217,6 +218,26 @@ A `MachineModel` takes the same as a `MachineWorld`, in the vehicle's own frame.
 `machineState.vehicle` has each wheel's load, slip, the part of its grip in use and its lift, the speed along the frame's own axes,
 the torque on the steering wheel and how far the frame has moved. `journey` of its `AssemblyPose` is that way in
 the scene, for a camera to go with it.
+
+### Among solid bodies
+
+A `MachineRun(model, led: true)` goes on only when it is told to, tick by tick, in step with a world of solid bodies. `VehicleGuest` (`MetalGraphicsRendering`) does so for a vehicle in a scene.
+
+```swift
+let run = MachineRun(model, led: true)
+let start = run.motion(at: 0)                            // the whole vehicle: where its centre of mass is, how it goes and turns
+let pushes = run.press(from: tick, on: near)             // what its wheels do to the things near them (`reaches(at:)`) on the way to the next tick
+try run.go(from: tick, with: blow)                       // that tick, with what the others did to it (`MachineBlow`)
+run.forget(after: tick)                                  // it was told something that is no longer so
+```
+
+- `whole` has its mass, centre and inertia, `level` how high its level ground is, `known` the last tick that it has got to. A picture of a led run shows that tick at most.
+- **`press` goes through the tick as a trial**, with the things near the wheels (`MachineNear`: a hull, a ball or triangles, its mass, how it goes) in the vehicle's own small steps. They rest on each other
+  and on the ground, and each `MachinePush` says what its thing got: `push` and `twist`, how much of the push was `held` by what it lies on, and whether it was `bound` between things. `go` without a blow takes that trial as
+  the tick.
+- Such things are met twice as fast as those of its own `LooseSolver`, never softer when they are deep, and only what is deeper than where they began the tick counts. A brick of 4 kg gives by 0.2–0.6 mm under 2,000 N.
+- In slow motion (`Time Scale`) the world around sees speeds times the pace, and pushes times its square.
+- `Wheel.lift` is how far a wheel has come up in its springs, not how high it is.
 
 ### Bevel gears
 
@@ -349,5 +370,6 @@ forces, gear play and efficiency, compression, the energy of the burn; for a gea
 that catch or rattle, a coasting vehicle). `SynchroSolverTests` does so for a cone ring: how long it takes, what it keeps out, a worn one, and five speeds with a stick. `ChassisSolverTests` compares a vehicle with formulas: its loads, a hill, braking, coasting,
 cornering, rolling over, a differential on ice, bounces that lose nothing, and a housing on mounts in it: as on a stand when the frame is too heavy to move, and with no momentum made or lost when both float. `MeshTreeTests` holds the tree to trying every
 triangle. `LooseSolverTests` drops, stacks, slides, rolls and bounces, `MachineWorldTests` drives a car into crates and compares the momentum, and
+`MachineLedTests` holds a led run to one that goes by itself, `MachineNearTests` rolls wheels over bricks, planks and pebbles that others lead,
 `MachineDriveTests` has a driver on a vehicle that is a point with wheels, `MachineStirTests` holds what a car does to the air to how it goes. `ChassisRecipeTests` drives a car of boxes, and through things in a scene, `BevelGearTests` turns pairs through each other's teeth. `MachineRecipeTests` does the same for gears,
 solids and assemblies, `StudioGPUTests` for blended samples.

@@ -199,9 +199,21 @@ try graph.insert(.sweep)                      // a cable
 
 `MetalGraphicsPhysics` lets them fall: bodies with a `RigidBond` of the same group move as one with the mass of all, each with its own shape for
 contacts. When a hit in one tick (1/120 s) would change the speed of the whole by more than `strength` (m/s; lying still is 0.08), they come apart before that
-tick, which is then worked out again: pieces keep the speed that broke them. The whole group breaks at once. `broken(_:)` says when. In
+tick, which is then worked out again: pieces keep the speed that broke them. The whole group breaks at once. `broken(_:)` says when. With a `tension` each face that two pieces share gives way by itself, and a hit on
+one side leaves the other standing ([Physics.md](Physics.md#ties)). In
 a `RigidWorld` loose pieces that go nowhere for half a second sleep until something fast touches them; one whose support leaves slowly stays in the air. In a `BodyWorld`, which takes
 sixteen times as many, none does ([Physics.md](Physics.md)). Joints and drives let go of a bond. `RigidShape.convex(fitting:corners:)` finds the hull of a piece: 16 corners are enough, and more lie no better.
+
+### Pieces of one object
+
+A thing can break and stay one object: `RigidSettings.pieces` says that each piece of its mesh is a body, as every brick of an array is.
+
+- **`MeshPieces`** finds the parts of a mesh that hang together, in the order of their first triangle, each with its points, volume and box. Both sides of a rough crack share all their corners, so a piece is told by its
+  outline and by what it encloses. Of the very roughest breaks (Roughness 1) now and then two or three pieces stay one.
+- **`ObjectPieces`** (`MetalGraphicsRendering`) shows them where their bodies are: `show(on:_:_:)` bends the mesh by one matrix for each piece, so 200 pieces are still one object and one draw. Finding the pieces of
+  240,000 triangles took 0.26 s, once.
+- `RigidShape.convex(fitting:corners:)` is what a piece is met by, `SharedFaces.between(_:)` finds what holds it to its neighbours.
+- `AnimationClip` keeps the way of all pieces, a turn and a place each a sample.
 
 ## Copies on a surface
 
@@ -236,6 +248,9 @@ let made = scene.bakeOperations(of: hill.id)                 // each kind an obj
   of all, and 2,000,000 places. Sets with relief go without it when they would not fit otherwise (`flatCopies`: then it only tilts the
   light), and what is still too many shows as boxes (`boxedCopies`: of what, and how many).
 - `bakeOperations(of:posed:)` makes one object of each part, with all its copies, as the parts stand in `posed`.
+- **Copies can fall.** `ObjectCopies.moved(to:)` gives a set other places and leaves the set that was made, which `atRest` has. The renderer writes only the places anew: 10,000 moving stones of 4,000 triangles take
+  2 to 5 ms of the graphics card, 0.55 ms to encode, against 0.6–3.3 ms when they stand. A clip keeps their ways (`AnimationClip.copies(at:of:)`, 28 bytes a copy and sample; the file is version 21), and
+  `settled` makes the places they have come to the ones they were made with.
 - A `.renderscene` file in which an assembly is copied, or something with copies on it, is version 17: older apps cannot show it.
 
 From 20,000 such groups on, `SceneRenderer` finds what shows of the scene with rays, in place of drawing triangles as small as a pixel
