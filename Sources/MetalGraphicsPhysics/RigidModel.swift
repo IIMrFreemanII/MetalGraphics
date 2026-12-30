@@ -76,16 +76,19 @@ public struct RigidSettings: Codable, Equatable, Sendable {
   public var proxy: RigidProxy = .automatic
   public var mass: Float
   public var friction: Float = 0.6, restitution: Float = 0
+  /// How hard it is to keep a round thing rolling, as a share of what presses it down: 0.001 for a ball of steel, 0.01 for one of wood, 0.05 for a floor with a carpet. Of two that touch the
+  /// larger counts, so a floor begins with 0. None in scenes saved before there was such a number: they stay as they were.
+  public var rolling: Float?
   public var velocity = SIMD3<Float>.zero, angular = SIMD3<Float>.zero
   public var group: UInt32 = 1, mask: UInt32 = UInt32.max
   public var joints = [RigidJoint]()
   public var impulses = [RigidImpulse]()
   public var bond: RigidBond?
-  public init(mass: Float = 1) { self.mass = mass }
+  public init(mass: Float = 1) { (self.mass, rolling) = (mass, mass > 0 ? 0.01 : 0) }
 
   public func validate() throws {
     guard mass == 0 || (0.001...1e6).contains(mass), (0...4).contains(friction),
-      (0...1).contains(restitution),
+      (0...1).contains(restitution), (0...1).contains(rolling ?? 0),
       bond.map({ mass > 0 && (0...10_000).contains($0.strength) }) ?? true,
       length(velocity) <= 10000, length(angular) <= 1000, proxy != .plane || mass == 0,
       joints.allSatisfy({

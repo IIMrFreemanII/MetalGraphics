@@ -54,6 +54,17 @@ public struct BodySettings: Codable, Equatable, Hashable, Sendable {
   public var isValid: Bool { BodyWorld.choices.contains(steps) }
 }
 
+/// Where something that moves by itself is at a tick: a thing with keys, a part of a machine, a limb.
+public struct BodyPlace: Equatable, Sendable {
+  public var position: SIMD3<Float>, rotation: simd_quatf
+  /// It got here without having been between here and where it was a tick ago, as a walk does that begins again: then it pushes nothing on the way.
+  public var jumps: Bool
+  public init(_ position: SIMD3<Float>, _ rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), jumps: Bool = false) {
+    (self.position, self.rotation, self.jumps) = (position, rotation, jumps)
+  }
+  fileprivate var isValid: Bool { length(position) < 1e6 && abs(length(rotation.vector) - 1) < 0.001 }
+}
+
 /// Solid bodies along a timeline, up to 65,536 of them, worked out on the GPU (docs/Physics.md ▸ Many bodies).
 ///
 /// The same bodies and pushes come out the same, bit for bit, whether a tick is reached by playing on, by jumping or in another run. It keeps where they were at the last ticks, of a few bodies
@@ -81,6 +92,11 @@ public final class BodyWorld: SolidWorld {
   }
   /// Small steps in a tick.
   public var steps: Int { solver.steps }
+  /// The bodies that move by themselves. They push what is loose, and nothing pushes them back.
+  public let driven: [Int]
+  /// Where they are at a tick from the first one on, in the order of `driven`: nil when that is not known yet and nobody `waits` for it. A tick has to get the same answer every time. When it
+  /// no longer does, call `changed(after:)`.
+  public var places: ((_ tick: Int, _ waits: Bool) throws -> [BodyPlace]?)?
   /// How long the GPU took for a tick lately, in milliseconds.
   public private(set) var tickMilliseconds = 0.0
 
@@ -102,8 +118,11 @@ public final class BodyWorld: SolidWorld {
   /// What the kept states may take, in bytes.
   private static let mostKept = 400 << 20
   private var keptBytes: Int { kept.reduce(0) { $0 + $1.state.bytes } }
-  /// What pushes in each tick, one for each body, in the order of their numbers.
-  private var pushes: [Int: [BodyPush]]
+  /// What pushes in each tick, one for each body, in the order of their numbers, and beside that what `push` was told.
+  private var pushes: [Int: [BodyPush]], floats = [Int: [BodyPush]]()
+  /// Where those that move by themselves begin, and where they were at the last tick that was given.
+  private let begins: [BodyPlace]
+  private var led: (tick: Int, places: [BodyPlace])?
   /// The groups that no longer hold in the tick after this one.
   private var frees = [Int: [Int]]()
   /// The tick that was asked for last.
@@ -112,9 +131,12 @@ public final class BodyWorld: SolidWorld {
   private var stops = 0
   private var failure: (any Error)?
 
-  /// `device` is the GPU of this Mac when there is none.
-  public init(_ bodies: [RigidBody], gravity: SIMD3<Float> = [0, -9.81, 0], duration: Int = 720, steps: Int = 4, on device: (any MTLDevice)? = nil) throws {
-    guard (1...Self.longest).contains(duration), Self.choices.contains(steps), length(gravity) < 10000 else { throw ComputeError.invalidBatch }
+  /// `driven` are the bodies that move by themselves, those without a mass that `places` tells the ways of; at tick 0 they are where they are given here. `device` is the GPU of this Mac when
+  /// there is none.
+  public init(_ bodies: [RigidBody], gravity: SIMD3<Float> = [0, -9.81, 0], duration: Int = 720, steps: Int = 4, driven: [Int] = [], on device: (any MTLDevice)? = nil) throws {
+    guard (1...Self.longest).contains(duration), Self.choices.contains(steps), length(gravity) < 10000, Set(driven).count == driven.count,
+          driven.allSatisfy({ bodies.indices.contains($0) && bodies[$0].settings.mass == 0 && bodies[$0].shape != .plane }) else { throw ComputeError.invalidBatch }
+    (self.driven, begins) = (driven, driven.map { BodyPlace(bodies[$0].position, bodies[$0].rotation) })
     guard let device = device ?? MTLCreateSystemDefaultDevice() else { throw ComputeError.unavailable }
     input = try BodyInput(bodies)
     (count, self.duration, bonds, pushes) = (input.count, duration, input.bonds, input.pushes)
@@ -176,8 +198,7 @@ public final class BodyWorld: SolidWorld {
     // No more than that at once, for there are GPUs whose queue only takes work when it has done some (docs/Physics.md ▸ On other GPUs).
     for _ in 0..<BodySolver.ahead {
       while let next = pieces.first, solver.isOver(next.piece) { try hear() }
-      guard done < tick, sent < tick, pieces.count < BodySolver.ahead else { return }
-      try send(to: tick)
+      guard done < tick, sent < tick, pieces.count < BodySolver.ahead, try send(to: tick, waits: false) else { return }
     }
   }
 
@@ -210,10 +231,22 @@ public final class BodyWorld: SolidWorld {
       new.append(push)
     }
     pushed = tick
-    if !new.isEmpty { self.pushes[tick] = Self.join(self.pushes[tick] ?? [], new) }
+    if !new.isEmpty { floats[tick] = new }
+  }
+  /// What moves by itself goes another way after a tick than `places` said so far.
+  public func changed(after tick: Int) throws {
+    guard (0...duration).contains(tick) else { throw ComputeError.invalidBatch }
+    if let failure { throw failure }
+    led = nil
+    try forget(after: tick)
+    // What water did after it is no longer so either.
+    floats = floats.filter { $0.key <= tick }
+    pushed = min(pushed, tick)
+    version = UUID()
   }
   /// One for each body, in the order of their numbers: what pushes a body twice pushes it once by as much.
   private static func join(_ a: [BodyPush], _ b: [BodyPush]) -> [BodyPush] {
+    if b.isEmpty { return a }
     var all = [Int: BodyPush]()
     for p in a + b {
       guard var one = all[p.body] else { all[p.body] = p; continue }
@@ -248,7 +281,9 @@ public final class BodyWorld: SolidWorld {
     let start = DispatchTime.now().uptimeNanoseconds
     defer { waitMilliseconds += Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6 }
     while done < tick {
-      if sent < tick, pieces.count < BodySolver.ahead { try send(to: tick) } else { try hear() }
+      guard sent < tick, pieces.count < BodySolver.ahead else { try hear(); continue }
+      // Whoever is waited for has to know where it is.
+      guard try send(to: tick, waits: true) else { throw ComputeError.invalidBatch }
     }
   }
   /// Goes back to the last kept state that is not after `tick`.
@@ -278,18 +313,38 @@ public final class BodyWorld: SolidWorld {
     if done > tick { try load(kept.last!) }
   }
 
-  /// Gives the GPU the next ticks: as many as it works out in a few milliseconds, so that a picture does not wait for long, and none after a tick whose state is kept.
-  private func send(to tick: Int) throws {
-    let each = tickMilliseconds > 0 ? min(max(1, Int(8 / tickMilliseconds)), 60) : 2, next = (sent / gap + 1) * gap, end = min(tick, sent + each, next), first = sent
-    let orders = try (sent..<end).map { t in
+  /// How those go in the tick after `tick` that move by themselves, or nil when that is not known yet.
+  private func leads(_ tick: Int, waits: Bool) throws -> [BodyLead]? {
+    guard !driven.isEmpty, let places else { return [] }
+    func there(_ tick: Int) throws -> [BodyPlace]? {
+      if tick == 0 { return begins }
+      if let led, led.tick == tick { return led.places }
+      guard let all = try places(tick, waits) else { return nil }
+      guard all.count == driven.count, all.allSatisfy(\.isValid) else { throw ComputeError.invalidBatch }
+      return all
+    }
+    guard let from = try there(tick), let to = try there(tick + 1) else { return nil }
+    led = (tick + 1, to)
+    return driven.indices.map { BodyLead(driven[$0], from: from[$0], to: to[$0]) }
+  }
+  /// Gives the GPU the next ticks: as many as it works out in a few milliseconds, so that a picture does not wait for long, and none after a tick whose state is kept. False when there were
+  /// none to give, for what moves by itself is not that far yet and nobody `waits` for it.
+  private func send(to tick: Int, waits: Bool) throws -> Bool {
+    let each = tickMilliseconds > 0 ? min(max(1, Int(8 / tickMilliseconds)), 60) : 2, next = (sent / gap + 1) * gap, first = sent
+    var orders = [BodySolver.Order]()
+    for t in sent..<min(tick, sent + each, next) {
+      guard let leads = try leads(t, waits: waits) else { break }
       let to = try room(), from = slices[t]!
       if let old = slices.updateValue(to, forKey: t + 1) { idle.append(old) }
-      return BodySolver.Order(from: from, to: to, frees: frees[t] ?? [], pushes: pushes[t] ?? [])
+      orders.append(BodySolver.Order(from: from, to: to, frees: frees[t] ?? [], pushes: Self.join(pushes[t] ?? [], floats[t] ?? []), leads: leads))
     }
+    guard !orders.isEmpty else { return false }
+    let end = first + orders.count
     // The last that is known may be some ticks old.
     let keeps = end % gap == 0 && !kept.contains { $0.tick == end }, last = told[done]
     pieces.append((try solver.send(orders, copying: keeps ? (Int(last.pairs) * 5 / 4 + 1024, Int(last.rows) * 5 / 4 + 512) : nil), first))
     sent = end
+    return true
   }
   /// Waits for the oldest piece and takes in what it told. When macOS stopped the GPU, what was not done by then is done again from the last kept state.
   private func hear() throws {

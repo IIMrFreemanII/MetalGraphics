@@ -30,8 +30,8 @@ final class BodySolver {
     var halt, pairs, rows, fresh, deepest, points, known, sunk, levels, left, colors, error, bounces, x, y, z: UInt32
     static let morePairs: UInt32 = 1, moreRows: UInt32 = 2, moreColors: UInt32 = 4, breaks: UInt32 = 8, lost: UInt32 = 16
   }
-  /// A tick: from which slice to which, which groups no longer hold in it, and what pushes.
-  struct Order { let from, to: BodySlice; var frees = [Int](), pushes = [BodyPush]() }
+  /// A tick: from which slice to which, which groups no longer hold in it, what pushes, and how those go that move by themselves.
+  struct Order { let from, to: BodySlice; var frees = [Int](), pushes = [BodyPush](), leads = [BodyLead]() }
   /// Ticks that were given to the GPU together.
   struct Piece {
     let number: UInt64, count: Int
@@ -106,7 +106,7 @@ final class BodySolver {
       return R4(turns / a, b * c, c, 3)
     }
     world = World(count: U4(UInt32(n), UInt32(input.first), UInt32(input.planes), UInt32(cells)), room: .zero, pull: R4(gravity, h), soft: soft(0.25 / h, 2), loose: soft(0.125 / h, 2),
-                  grid: R4(input.cell, 1 / input.cell, Self.tick, 0), pushes: .zero)
+                  grid: R4(input.cell, 1 / input.cell, Self.tick, input.goes ? 1 : 0), pushes: .zero)
 
     var made = [any MTLBuffer]()
     func fixed<T>(_ values: [T]) throws -> any MTLBuffer {
@@ -266,6 +266,7 @@ final class BodySolver {
     frame.begin()
     let worlds = try frame.room("worlds", orders.count, of: World.self, device), pushes = try frame.room("pushes", orders.reduce(0) { $0 + $1.pushes.count }, of: BodyPush.self, device)
     let frees = try frame.room("frees", groups * orders.reduce(0) { $0 + ($1.frees.isEmpty ? 0 : 1) }, of: UInt32.self, device)
+    let leads = try frame.room("leads", orders.reduce(0) { $0 + $1.leads.count }, of: BodyLead.self, device)
     _ = try frame.room("records", orders.count, of: Numbers.self, device)
     if groups > 0 { try frame.room("broken", groups, of: UInt32.self, device).update(repeating: 0, count: groups) }
     let copied = copying.map { (pairs: min($0.pairs, room.pairs), rows: min($0.rows, room.rows)) }
@@ -273,22 +274,24 @@ final class BodySolver {
     guard let encoder = frame.command.makeComputeCommandEncoder() else { frame.command.endCommandBuffer(); throw ComputeError.unavailable }
     encoder.barrier(afterQueueStages: [.dispatch, .blit], beforeStages: [.dispatch, .blit], visibilityOptions: .device)
     let run = GPUPass(encoder, frame, pipelines)
-    var push = 0, free = 0
+    var at = (push: 0, free: 0, lead: 0)
     frame.needs = []
     for (k, order) in orders.enumerated() {
       for slice in [order.from, order.to] { frame.residency.addAllocation(slice.buffer); frame.needs.append(slice) }
       var w = world
       w.room = U4(UInt32(room.pairs), UInt32(room.rows), UInt32(colors), UInt32(jointCount))
-      w.pushes = U4(UInt32(order.pushes.count), UInt32(k), UInt32(steps), 0)
+      w.pushes = U4(UInt32(order.pushes.count), UInt32(k), UInt32(steps), UInt32(order.leads.count))
       worlds[k] = w
-      for (i, p) in order.pushes.enumerated() { pushes[push + i] = p }
+      for (i, p) in order.pushes.enumerated() { pushes[at.push + i] = p }
+      for (i, l) in order.leads.enumerated() { leads[at.lead + i] = l }
       if !order.frees.isEmpty {
-        for i in 0..<groups { frees[free + i] = 0 }
-        for g in order.frees { frees[free + g] = 1 }
+        for i in 0..<groups { frees[at.free + i] = 0 }
+        for g in order.frees { frees[at.free + g] = 1 }
       }
-      encode(order, k, push, free, run)
-      push += order.pushes.count
-      free += order.frees.isEmpty ? 0 : groups
+      encode(order, k, at, run)
+      at.push += order.pushes.count
+      at.lead += order.leads.count
+      at.free += order.frees.isEmpty ? 0 : groups
       turn = 1 - turn
     }
     if let copied {
@@ -314,14 +317,20 @@ final class BodySolver {
   /// The state that the next tick begins with is that before the last `ticks` again: they were not done.
   func takeBack(_ ticks: Int) { if ticks % 2 == 1 { turn = 1 - turn } }
 
-  /// One tick, as Bodies.metal has it.
-  private func encode(_ order: Order, _ k: Int, _ push: Int, _ free: Int, _ run: GPUPass) {
+  /// One tick, as Bodies.metal has it. `at` is where what it is told begins in the memory of its frame.
+  private func encode(_ order: Order, _ k: Int, _ at: (push: Int, free: Int, lead: Int), _ run: GPUPass) {
     let n = count, old = sides[turn], new = sides[1 - turn], table = run.table, from = order.from.buffer
     func set(_ list: KeyValuePairs<Int, any MTLBuffer>) { for (i, b) in list { table.setAddress(b.gpuAddress, index: i) } }
     func row(_ name: String, _ count: Int) { run.row(name, count); dispatches += 1 }
     func one(_ name: String) { run.single(name, threads: 1); dispatches += 1 }
     func sized(_ name: String, _ place: Int, width: Int = 64) { run.indirect(name, sizes.gpuAddress + UInt64(12 * place), width: width); dispatches += 1 }
     func pass(_ x: Int, _ how: Int = 0) { table.setAddress(passes.gpuAddress + UInt64(16 * (4 * x + how)), index: 4) }
+    /// Before the first small step (0) what moves by itself takes on its speed, and after each it is as far as it has come by then.
+    func lead(_ step: Int) {
+      run.buffer("leads", 3, offset: at.lead * MemoryLayout<BodyLead>.stride)
+      pass(step)
+      row("bodyLead", order.leads.count)
+    }
 
     run.buffer("worlds", 0, offset: k * MemoryLayout<World>.stride)
     set([1: order.to.buffer, 2: dims, 3: tags, 5: ctl, 9: from, 11: given, 13: bids, 14: hits])
@@ -334,18 +343,24 @@ final class BodySolver {
     }
     run.barrier()
     if !order.frees.isEmpty {
-      run.buffer("frees", 8, offset: 4 * free)
+      run.buffer("frees", 8, offset: 4 * at.free)
       row("bodyFree", n)
       run.barrier()
     }
     if !order.pushes.isEmpty {
-      run.buffer("pushes", 8, offset: push * MemoryLayout<BodyPush>.stride)
+      run.buffer("pushes", 8, offset: at.push * MemoryLayout<BodyPush>.stride)
       row("bodyPush", order.pushes.count)
       run.barrier()
       if groups > 0 {
         one("bodyPushHeld")
         run.barrier()
       }
+    }
+
+    if !order.leads.isEmpty {
+      lead(0)
+      run.barrier()
+      set([3: tags])
     }
 
     // What may touch, where it does, and a colour for each two that do.
@@ -396,11 +411,11 @@ final class BodySolver {
       let first = how == Self.bounce ? Self.ofBounces : Self.ofColors
       for c in 0..<colors {
         pass(c, how)
-        sized("bodyPress", first + c)
+        sized(input.goes ? "bodyPressAlong" : "bodyPress", first + c)
         run.barrier()
       }
       pass(Self.last, how)
-      sized("bodyPressLast", first + Self.last, width: 1)
+      sized(input.goes ? "bodyPressAlongLast" : "bodyPressLast", first + Self.last, width: 1)
       run.barrier()
     }
     for step in 0..<steps {
@@ -412,6 +427,7 @@ final class BodySolver {
       join(Self.apart)
       press(Self.apart)
       row("bodyDrift", n)
+      if !order.leads.isEmpty { lead(step + 1) }
       run.barrier()
       join(step == steps - 1 ? Self.told : Self.rest)
       press(Self.rest)

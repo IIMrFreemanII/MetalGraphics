@@ -34,6 +34,23 @@ kernel void bodyClear(WORLD,CTL,device atomic_uint* heads [[buffer(9)]],ID) {
   if(id>0 && id<NUMBERS) atomic_store_explicit(ctl+id,0,RELAXED);
   if(id<w.count.w) atomic_store_explicit(heads+id,NONE,RELAXED);
 }
+// What moves by itself pushes others and is pushed by none. leads: four times four numbers for each: where it is at the end of the tick with its number, how it is turned there, and how fast
+// it goes and turns. It takes on its speed before the first small step (0), and after each one it is as far as it has come by then: after the last exactly where it has to be.
+kernel void bodyLead(WORLD,STATE,device const float4* leads [[buffer(3)]],PASS,CTL,device const float4* before [[buffer(9)]],ID) {
+  if(id>=w.pushes.w || isHalted(ctl)) return;
+  uint n=w.count.x,i=as_type<uint>(leads[4*id].w);
+  if(pass.x==0) {
+    s[2*n+i].xyz=leads[4*id+2].xyz;
+    s[3*n+i].xyz=leads[4*id+3].xyz;
+  } else if(pass.x<w.pushes.z) {
+    s[i].xyz=before[i].xyz+(float(pass.x)*w.pull.w)*leads[4*id+2].xyz;
+    s[n+i]=turned(s[n+i],w.pull.w*leads[4*id+3].xyz);
+  } else {
+    float4 q=leads[4*id+1];
+    s[i].xyz=leads[4*id].xyz;
+    s[n+i]=dot(q,before[n+i])<0 ? -q : q;
+  }
+}
 // The groups that no longer hold from this tick on: 1 for each of them in `frees`.
 kernel void bodyFree(WORLD,STATE,DIMS,CTL,device const uint* frees [[buffer(8)]],ID) {
   if(isHalted(ctl)) return;
@@ -101,6 +118,11 @@ kernel void bodyReach(WORLD,STATE,DIMS,TAGS,CTL,device float4* bounds [[buffer(8
   if(s[c].w!=0) {
     float3 spin=s[3*n+c].xyz;
     move=(s[2*n+c].xyz+w.pull.xyz*dt+cross(spin,s[i].xyz-s[c].xyz))*dt;
+    if(kind!=BALL) h=min(h+length(spin)*reach*dt,float3(reach));
+  } else if(w.pushes.w>0) {
+    // By itself, and nothing pulls it down.
+    float3 spin=s[3*n+c].xyz;
+    move=(s[2*n+c].xyz+cross(spin,s[i].xyz-s[c].xyz))*dt;
     if(kind!=BALL) h=min(h+length(spin)*reach*dt,float3(reach));
   }
   h+=NEAR+0.5f*abs(move);
@@ -364,10 +386,11 @@ kernel void bodyDrift(WORLD,STATE,DIMS,CTL,device float4* base [[buffer(8)]],ID)
   base[n+i].xyz+=then-spin;
 }
 
-static void press(constant World& w,device float4* s,device const float4* before,device const float4* dims,device Row* rows,device const Arms* arms,uint at,uint how) {
+// `along` is known when this is compiled: whether the points of a row go along with what they are on.
+static void press(constant World& w,device float4* s,device const float4* before,device const float4* dims,device Row* rows,device const Arms* arms,uint at,uint how,bool along) {
   uint n=w.count.x;
   uint4 code=rows[at].code;
-  uint i=code.x&0xffff,j=code.x>>16,count=pointsOf(code.z);
+  uint i=code.x&0xffff,j=code.x>>16,count=pointsOf(code.z),goes=along ? goesOf(code.z) : 0;
   float bounce=float(code.z>>16)/65535;
   if(how==BOUNCE && bounce==0) return;
   float4 N=rows[at].normal;
@@ -375,6 +398,7 @@ static void press(constant World& w,device float4* s,device const float4* before
   Mover a=moverOf(i,n,s,dims),b=moverOf(j,n,s,dims);
   if(how==AGAIN) {
     for(uint k=0;k<count;k++) { float4 f=rows[at].push[k]; push(a,b,arms[at].ra[k].xyz,arms[at].rb[k].xyz,f.xyz+f.w*u); }
+    if(goes>1) twist(a,b,rows[at].push[3].xyz);
   } else if(how==BOUNCE) {
     float sum=0;
     for(uint k=0;k<count;k++) {
@@ -387,28 +411,48 @@ static void press(constant World& w,device float4* s,device const float4* before
     }
     rows[at].code.w=as_type<uint>(as_type<float>(code.w)+sum);
   } else {
-    float h=w.pull.w;
+    float h=w.pull.w,ahead=how==APART ? 0.5f*h : 0.0f;
     float4 da=between(s[n+i],before[n+i]),db=between(s[n+j],before[n+j]);
     float3 ma=s[i].xyz-before[i].xyz,mb=s[j].xyz-before[j].xyz;
     // Each point moves the others: when that is much it goes over them once more, or what comes down on an edge would tip to the side of its first corner.
     for(uint round=0;round<ROUNDS;round++) {
-      float most=0,changed=0;
+      float most=0,changed=0,all=0;
       for(uint k=0;k<count;k++) {
         float4 x=arms[at].ra[k],f=rows[at].push[k];
         float3 ra=x.xyz,rb=arms[at].rb[k].xyz;
-        float gap=x.w+dot(u,(ma+turn(da,ra)-ra)-(mb+turn(db,rb)-rb)),back_=0,share=1,keep=0;
+        float gap,back_=0,share=1,keep=0;
+        if(goes==0) gap=x.w+dot(u,(ma+turn(da,ra)-ra)-(mb+turn(db,rb)-rb));
+        else {
+          float3 to_=0,on=0;
+          if(goes==1) to_=moved(da,ra);
+          if(goes<3) on=moved(db,rb);
+          gap=x.w+dot(u,(ma+to_)-(mb+on));
+          // It pushes where the point is by the middle of the step: an arm that stays as it was leads what lies on a turntable off along a straight line.
+          float3 turns=0;
+          if(goes==1) turns=cross(a.w,ra+to_);
+          if(goes<3) rb=s[i].xyz-s[j].xyz+ra+to_+ahead*(a.v+turns-b.v);
+          ra+=to_+ahead*turns;
+        }
         if(gap>0) back_=gap/h;
         else if(how==APART) { back_=max(w.soft.x*min(0.0f,gap+SINK),-w.soft.w); share=w.soft.y; keep=w.soft.z; }
         float to=max(0.0f,f.w-share*(dot(u,speedAt(a,b,ra,rb))+back_)/gives(a,b,ra,rb,u)-keep*f.w);
         push(a,b,ra,rb,(to-f.w)*u);
         // Friction: against the way it slides, but no more than its share of what presses.
-        float3 v=speedAt(a,b,ra,rb),slides=v-u*dot(u,v),along=f.xyz-slides/gives(a,b,ra,rb,unit(slides,beside(u)));
-        along-=u*dot(u,along);
-        along*=min(1.0f,N.w*to/max(length(along),1e-10f));
-        push(a,b,ra,rb,along-f.xyz);
-        rows[at].push[k]=float4(along,to);
+        float3 v=speedAt(a,b,ra,rb),slides=v-u*dot(u,v),rubs=f.xyz-slides/gives(a,b,ra,rb,unit(slides,beside(u)));
+        rubs-=u*dot(u,rubs);
+        rubs*=min(1.0f,N.w*to/max(length(rubs),1e-10f));
+        push(a,b,ra,rb,rubs-f.xyz);
+        rows[at].push[k]=float4(rubs,to);
+        all+=to;
         most=max(most,max(to,f.w));
-        changed=max(changed,max(abs(to-f.w),length(along-f.xyz)));
+        changed=max(changed,max(abs(to-f.w),length(rubs-f.xyz)));
+      }
+      if(goes>1) {
+        // It rolls on more than a point, so that holds it back around any axis, by a share of what presses.
+        float3 was=rows[at].push[3].xyz,spin=a.w-b.w,d=unit(spin,u),t=was-spin/max(dot(d,a.turns*d+b.turns*d),1e-10f);
+        t*=min(1.0f,arms[at].ra[3].w*all/max(length(t),1e-10f));
+        twist(a,b,t-was);
+        rows[at].push[3]=float4(t,0);
       }
       if(changed<=EVEN*most) break;
     }
@@ -424,12 +468,21 @@ static void press(constant World& w,device float4* s,device const float4* before
 }
 kernel void bodyPress(WORLD,STATE,DIMS,PASS,device Row* rows [[buffer(7)]],device const float4* before [[buffer(9)]],device const uint* sorted [[buffer(10)]],
   device const uint* bins [[buffer(11)]],device const Arms* arms [[buffer(15)]],ID) {
-  if(id<bins[pass.x]) press(w,s,before,dims,rows,arms,sorted[bins[32+pass.x]+id],pass.y);
+  if(id<bins[pass.x]) press(w,s,before,dims,rows,arms,sorted[bins[32+pass.x]+id],pass.y,false);
 }
 kernel void bodyPressLast(WORLD,STATE,DIMS,PASS,device Row* rows [[buffer(7)]],device const float4* before [[buffer(9)]],device const uint* sorted [[buffer(10)]],
   device const uint* bins [[buffer(11)]],device const Arms* arms [[buffer(15)]],ID) {
   if(id>0) return;
-  for(uint k=0;k<bins[LAST];k++) press(w,s,before,dims,rows,arms,sorted[bins[32+LAST]+k],pass.y);
+  for(uint k=0;k<bins[LAST];k++) press(w,s,before,dims,rows,arms,sorted[bins[32+LAST]+k],pass.y,false);
+}
+kernel void bodyPressAlong(WORLD,STATE,DIMS,PASS,device Row* rows [[buffer(7)]],device const float4* before [[buffer(9)]],device const uint* sorted [[buffer(10)]],
+  device const uint* bins [[buffer(11)]],device const Arms* arms [[buffer(15)]],ID) {
+  if(id<bins[pass.x]) press(w,s,before,dims,rows,arms,sorted[bins[32+pass.x]+id],pass.y,true);
+}
+kernel void bodyPressAlongLast(WORLD,STATE,DIMS,PASS,device Row* rows [[buffer(7)]],device const float4* before [[buffer(9)]],device const uint* sorted [[buffer(10)]],
+  device const uint* bins [[buffer(11)]],device const Arms* arms [[buffer(15)]],ID) {
+  if(id>0) return;
+  for(uint k=0;k<bins[LAST];k++) press(w,s,before,dims,rows,arms,sorted[bins[32+LAST]+k],pass.y,true);
 }
 
 // MARK: how it ends

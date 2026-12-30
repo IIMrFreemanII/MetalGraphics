@@ -40,6 +40,17 @@ enum Scenes {
   static func eight(_ at: V, _ mass: Float = 0.5) -> [RigidBody] {
     (0..<8).map { k in body(.box(half: [0.1, 0.1, 0.1]), at + 0.1 * V(k & 1 == 0 ? -1 : 1, k & 2 == 0 ? -1 : 1, k & 4 == 0 ? -1 : 1), mass) }
   }
+  /// A door of 90 cm that opens by a quarter turn in a second, slowly at first and at the end, and a crate of 20 kg in its way.
+  static let door = (door: body(.box(half: [0.45, 1, 0.02]), opens(0).position, 0), crate: body(.box(half: [0.2, 0.2, 0.2]), [0.65, 0.2, 0.32], 20))
+  static func opens(_ tick: Int) -> BodyPlace {
+    let t = min(1, Float(tick) / 120), turn = simd_quatf(angle: -0.5 * .pi * t * t * (3 - 2 * t), axis: [0, 1, 0])
+    return BodyPlace(turn.act([0.45, 0, 0]) + [0, 1, 0], turn)
+  }
+  /// It rises by 40 cm in two seconds and turns.
+  static func lift(_ tick: Int) -> BodyPlace {
+    let t = min(1, Float(tick) / 240), s = t * t * (3 - 2 * t)
+    return BodyPlace([3, 0.2 + 0.4 * s, 0], simd_quatf(angle: 1.5 * s, axis: [0, 1, 0]))
+  }
   static func held(_ bodies: [RigidBody], _ strength: Float) -> [RigidBody] {
     let group = UUID()
     return bodies.map { b in
@@ -51,9 +62,12 @@ enum Scenes {
 }
 
 extension XCTestCase {
-  func world(_ bodies: [RigidBody], gravity: V = [0, -9.81, 0], duration: Int = 720, steps: Int = 4) throws -> BodyWorld {
+  /// `ways` are those of the last bodies, which move by themselves.
+  func world(_ bodies: [RigidBody], gravity: V = [0, -9.81, 0], duration: Int = 720, steps: Int = 4, ways: [(Int) -> BodyPlace] = []) throws -> BodyWorld {
     guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.metal4) else { throw XCTSkip("Needs a GPU with Metal 4.") }
-    return try BodyWorld(bodies, gravity: gravity, duration: duration, steps: steps, on: device)
+    let world = try BodyWorld(bodies, gravity: gravity, duration: duration, steps: steps, driven: Array(bodies.indices.suffix(ways.count)), on: device)
+    if !ways.isEmpty { world.places = { tick, _ in ways.map { $0(tick) } } }
+    return world
   }
 }
 extension BodyWorld {

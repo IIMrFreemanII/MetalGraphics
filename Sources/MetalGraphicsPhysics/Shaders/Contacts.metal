@@ -346,8 +346,8 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
   float dt=w.grid.z;
   float3 va=s[2*n+ca].xyz,wa=s[3*n+ca].xyz,vb=s[2*n+cb].xyz,wb=s[3*n+cb].xyz,armA=s[i].xyz-s[ca].xyz,armB=s[j].xyz-s[cb].xyz;
   float3 fall=w.pull.xyz*dt,fallA=s[ca].w!=0 ? fall : float3(0),fallB=s[cb].w!=0 ? fall : float3(0);
-  if(s[ca].w!=0) va+=fall; else { va=0; wa=0; }
-  if(s[cb].w!=0) vb+=fall; else { vb=0; wb=0; }
+  if(s[ca].w!=0) va+=fall;
+  if(s[cb].w!=0) vb+=fall;
   float3 travel=(va+cross(wa,armA)-vb-cross(wb,armB))*dt;
   float reachA=dims[n+i].w,reachB=dims[n+j].w;
   float swing=((a.kind==BALL ? 0.0f : length(wa)*reachA)+(b.kind==BALL || b.kind==PLANE ? 0.0f : length(wb)*reachB))*dt;
@@ -433,9 +433,10 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
   // Of more than four the first row gets those that span the most, and of two that span the same the one that was there before. The second gets what is farthest from all those: something
   // that lies on five corners tips when one is left out.
   float4 to=back(a.q),into=back(b.q);
+  uint goes=w.grid.w==0 ? 0 : a.kind>=BOX ? 1 : b.kind==BALL || b.kind==CAPSULE ? 3 : 2;
   uint chosen[MANY],count=min(all.count,MANY),first=min(count,4u);
   for(uint k=0;k<MANY;k++) chosen[k]=k;
-  if(all.count>4) {
+  if(all.count>(goes>1 ? 2u : 4u)) {
     uint before=0;
     for(uint k=0;k<all.count;k++) {
       float3 p=t*all.at[k].x+u*all.at[k].y+N*all.at[k].z,x=turn(to,p-a.p),y=turn(into,p-b.p);
@@ -447,6 +448,9 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
     best=-FAR;
     for(uint k=0;k<all.count;k++) { float x=distance_squared(all.at[k].xy,p)*(before>>k&1 ? 1.2f : 1.0f); if(x>best) { best=x; chosen[1]=k; } }
     float2 q=all.at[chosen[1]].xy;
+    // A round one lies along a line.
+    if(goes>1) first=count=2;
+    else {
     best=-FAR;
     for(uint k=0;k<all.count;k++) { float x=abs(turned2(q-p,all.at[k].xy-p))*(before>>k&1 ? 1.2f : 1.0f); if(x>best) { best=x; chosen[2]=k; } }
     float2 o=all.at[chosen[2]].xy;
@@ -472,6 +476,7 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
       }
       if(next==MANY) break;
       count++;
+    }
     }
   }
 
@@ -511,6 +516,10 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
     if(gap<-NEAR) sunk++;
     if(bounce>0 && fast<-0.7f) bounces=true;
   }
+  if(goes>1) {
+    arms[place].ra[3].w=max(dims[4*n+i].x,dims[4*n+j].x)*(goes>2 ? a.r*b.r/(a.r+b.r) : a.r);
+    rows[place].push[3]=past.x!=NONE && goesOf(oldRows[past.x].code.z)>1 ? oldRows[past.x].push[3] : float4(0);
+  }
   for(uint r=0;r<lines;r++) {
     // The number of a row is its own, whichever thread makes it.
     uint row=place+r,colour=colours[r],number=r==0 ? i<<16|j : j<<16|i;
@@ -521,7 +530,7 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
       if(s[ca].w>0) atomic_fetch_or_explicit(used+ca,1u<<colour,RELAXED);
       if(s[cb].w>0) atomic_fetch_or_explicit(used+cb,1u<<colour,RELAXED);
     }
-    rows[row].code=uint4(ca|cb<<16,number,(r==0 ? first : count-first)|colour<<8|uint(saturate(bounce)*65535)<<16,0);
+    rows[row].code=uint4(ca|cb<<16,number,(r==0 ? first : count-first)|colour<<8|goes<<14|uint(saturate(bounce)*65535)<<16,0);
     rows[row].normal=float4(N,sqrt(s[2*n+i].w*s[2*n+j].w));
   }
   pairs[id].z=place;

@@ -11,6 +11,23 @@ struct BodyPush {
   var body: Int { Int(impulse.w.bitPattern) }
 }
 
+/// How a body that moves by itself goes in one tick, as the shaders take it.
+struct BodyLead {
+  /// Where it is at the end, with its number, and how it is turned there.
+  let place, turn: R4
+  /// In m/s and 1/s: 0 when it only turns up there.
+  let speed, spin: R4
+  init(_ body: Int, from a: BodyPlace, to b: BodyPlace) {
+    (place, turn) = (R4(b.position, Float(bitPattern: UInt32(body))), b.rotation.normalized.vector)
+    guard !b.jumps else { (speed, spin) = (.zero, .zero); return }
+    speed = R4((b.position - a.position) / BodySolver.tick, 0)
+    guard a.rotation != b.rotation else { spin = .zero; return }
+    // By the shorter way.
+    let q = (b.rotation.normalized * a.rotation.normalized.inverse).vector, d = q.w < 0 ? -q : q, axis = R3(d.x, d.y, d.z), size = length(axis)
+    spin = R4(axis * ((size > 1e-6 ? 2 * atan2(size, d.w) / size : 2) / BodySolver.tick), 0)
+  }
+}
+
 /// Bodies as the shaders take them (Shaders/Bodies.h).
 struct BodyInput {
   /// The numbers of the two bodies of a pair go into 32 bits.
@@ -30,6 +47,8 @@ struct BodyInput {
   let cell: Float
   /// How many can move, and whether any bounces.
   let loose: Int, bounces: Bool
+  /// Whether the points of a row go along with what they are on. They stay where they were at the start of the tick when all bodies are from before there was a number for rolling.
+  let goes: Bool
   /// What pushes them from outside, by tick.
   let pushes: [Int: [BodyPush]]
 
@@ -57,7 +76,8 @@ struct BodyInput {
       dims[i] = R4(size, shape.w)
       dims[n + i] = R4(turning.x, turning.y, turning.z, i < first ? shape.z : 0)
     }
-    self.dims = dims
+    self.dims = dims + (0..<n).map { R4($0 < first ? bodies[$0].settings.rolling ?? 0 : 0, 0, 0, 0) }
+    goes = bodies.contains { $0.settings.rolling != nil }
     sizes.sort()
     cell = max(1e-4, 1.02 * 2 * ((sizes.isEmpty ? 0.5 : sizes[sizes.count / 2]) + 0.002))
     loose = sizes.count

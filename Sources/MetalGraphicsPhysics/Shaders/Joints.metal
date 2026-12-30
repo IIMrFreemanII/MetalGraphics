@@ -8,7 +8,6 @@ using namespace bodies;
 
 constant uint POINT=0, DISTANCE=1, HINGE=2, SLIDER=4;   // and 3, what is fixed
 
-static void twist(thread Mover& a,thread Mover& b,float3 t) { a.w+=a.turns*t; b.w-=b.turns*t; }
 // 1 over a matrix that is the same across.
 static float3x3 inverseOf(float3x3 m) {
   float3 x=cross(m[1],m[2]),y=cross(m[2],m[0]),z=cross(m[0],m[1]);

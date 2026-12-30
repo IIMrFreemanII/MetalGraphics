@@ -4,11 +4,12 @@ using namespace metal;
 // What the shaders of solid bodies share. Metres, seconds, kilograms.
 //
 // A body is four rows of four numbers, and each row lies together for all bodies: its place with 1 over its mass, its turn, its speed with its friction, its spin with its bounce. What
-// stands has 0 there for its mass. What a group holds together has its own 1 over the mass below 0 and moves with the body that stands for the group, its owner.
+// stands has 0 there for its mass, and so has what moves by itself. What a group holds together has its own 1 over the mass below 0 and moves with the body that stands for the group, its
+// owner.
 //
 // The numbers that never change (`dims`) are four rows too: its size (radius and half the length, or half the sides) with 1 over its mass; 1 over how hard it is to turn around its own
-// axes, with the farthest it reaches from its middle; where it lies in its owner, with the owner's number; and how it is turned in it. For an owner the third has how hard a hit it takes in
-// m/s and what the group weighs.
+// axes, with the farthest it reaches from its middle; where it lies in its owner, with the owner's number; how it is turned in it; and how hard it rolls. For an owner the third has how hard
+// a hit it takes in m/s and what the group weighs.
 namespace bodies {
 constant uint PLANE=0, BALL=1, CAPSULE=2, BOX=3, HULL=4, GROUP=5;
 constant float NEAR=0.002f;       // what is this close touches
@@ -26,8 +27,8 @@ struct World {
   float4 pull;    // gravity in m/s², and the length of a small step in seconds
   float4 soft;    // how much of an overlap goes in a second, the shares of the mass and of the last push; how fast things are pushed apart at most
   float4 loose;   // the same for joints
-  float4 grid;    // the side of a cell of the middle size, 1 over it, and the length of a tick in seconds
-  uint4 pushes;   // how many bodies are pushed in this tick, which tick of its piece this is, and how many small steps it has
+  float4 grid;    // the side of a cell of the middle size, 1 over it, the length of a tick in seconds, and 0 when the points of a row stay where they were when it began
+  uint4 pushes;   // how many bodies are pushed in this tick, which tick of its piece this is, how many small steps it has, and how many bodies move by themselves
 };
 // What is counted in a tick. All but the first begins at 0 every time.
 constant uint HALT=0;             // why nothing goes on: then the bodies and the rows that the tick began with are as they were
@@ -42,21 +43,25 @@ constant uint OF_PAIRS=0, OF_ROWS=1, OF_FRESH=2, OF_COLOURS=3, OF_BOUNCES=35, SI
 struct Row {
   uint4 code;     // the two that move, 16 bits each; the two that touch, the other way round in a second row; see below; and all pushes of the tick along the normal, in N·s
   float4 normal;  // from the second to the first, and the friction
-  float4 push[4]; // along the surface, and along the normal, of one small step
+  float4 push[4]; // along the surface, and along the normal, of one small step. What holds a round one back from rolling is the last: that has two points at most
 };
-// The third number of its code: how many points, which of them pushed in this tick, its colour, and how much it bounces in 65535ths.
+// The third number of its code: how many points, which of them pushed in this tick, its colour, how its points go along, and how much it bounces in 65535ths.
 static inline uint pointsOf(uint z) { return z&7; }
+// 0: they stay as they were when the tick began. 1: they go with the first. 2: with the middle of the first, which is round. 3: both are round.
+static inline uint goesOf(uint z) { return z>>14&3; }
 static inline uint colourOf(uint z) { return z>>8&63; }
 static inline uint coloured(uint z,uint c) { return (z&0xffffc0ffu)|c<<8; }
 // Where its points are, for this tick alone.
 struct Arms {
-  float4 ra[4];   // from the middle of the first to the point, and how far apart they were there when the tick began
+  float4 ra[4];   // from the middle of the first to the point, and how far apart they were there when the tick began. For a round one the last has how hard it rolls, in metres
   float4 rb[4];   // the same from the second, and how fast they came apart there when they met
 };
 // Where the points of a row lie in both bodies, in parts of how far these reach: by that they are known again a tick later.
 struct Marks { half4 a[4],b[4]; };
 
 static inline float3 turn(float4 q,float3 v) { return v+2*cross(q.xyz,cross(q.xyz,v)+q.w*v); }
+// How far a turn moves a point.
+static inline float3 moved(float4 q,float3 v) { return 2*cross(q.xyz,cross(q.xyz,v)+q.w*v); }
 static inline float4 back(float4 q) { return float4(-q.xyz,q.w); }
 static inline float4 times(float4 a,float4 b) { return float4(a.xyz*b.w+b.xyz*a.w+cross(a.xyz,b.xyz),a.w*b.w-dot(a.xyz,b.xyz)); }
 // The turn that leads from q to p, by the shorter way.
@@ -90,6 +95,7 @@ static inline void push(thread Mover& a,thread Mover& b,float3 ra,float3 rb,floa
   a.v+=a.m*f; a.w+=a.turns*cross(ra,f);
   b.v-=b.m*f; b.w-=b.turns*cross(rb,f);
 }
+static inline void twist(thread Mover& a,thread Mover& b,float3 t) { a.w+=a.turns*t; b.w-=b.turns*t; }
 static inline float3 speedAt(thread const Mover& a,thread const Mover& b,float3 ra,float3 rb) { return a.v+cross(a.w,ra)-b.v-cross(b.w,rb); }
 // How much faster they go apart at a point, along d, by a push of 1 N·s there.
 static inline float gives(thread const Mover& a,thread const Mover& b,float3 ra,float3 rb,float3 d) {

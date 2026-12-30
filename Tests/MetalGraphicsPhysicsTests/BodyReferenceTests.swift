@@ -11,13 +11,13 @@ final class BodyReferenceTests: XCTestCase {
 
   /// Runs both, and compares the counted numbers of the first tick in which something touches, and every body where it is at the end.
   @discardableResult
-  private func together(_ bodies: [RigidBody], gravity: V = [0, -9.81, 0], ticks: Int = 60, steps: Int = 4, within: Float = 1e-4, _ each: (BodyReference) -> Void = { _ in },
+  private func together(_ bodies: [RigidBody], gravity: V = [0, -9.81, 0], ticks: Int = 60, steps: Int = 4, within: Float = 1e-4, ways: [(Int) -> BodyPlace] = [], _ each: (BodyReference) -> Void = { _ in },
                         file: StaticString = #filePath, line: UInt = #line) throws -> (reference: BodyReference, world: BodyWorld) {
-    let world = try world(bodies, gravity: gravity, duration: ticks, steps: steps), end = try world.evaluate(at: ticks)
+    let world = try world(bodies, gravity: gravity, duration: ticks, steps: steps, ways: ways), end = try world.evaluate(at: ticks)
     let start = DispatchTime.now().uptimeNanoseconds
     var reference = BodyReference(try BodyInput(bodies), gravity: gravity, steps: steps), met = false
     for tick in 1...ticks {
-      reference.tick()
+      reference.tick(zip(world.driven, ways).map { BodyLead($0, from: $1(tick - 1), to: $1(tick)) })
       each(reference)
       if !met && reference.numbers.rows > 0 {
         met = true
@@ -151,6 +151,13 @@ final class BodyReferenceTests: XCTestCase {
     }
     // It tumbles and lands, so rounding errors grow.
     try together([Scenes.floor, kicked] + held, within: 5e-4)
+  }
+  func testWhatMovesByItself() throws {
+    // The door turns the crate around a corner, and there a rounding error grows.
+    let (door, crate) = Scenes.door
+    try together([Scenes.floor, crate, door], ticks: 45, ways: [Scenes.opens])
+    let plate = Scenes.body(.box(half: [0.4, 0.05, 0.4]), Scenes.lift(0).position, 0)
+    try together([Scenes.floor, Scenes.body(.sphere(0.1), [3, 0.35, 0.1]), Scenes.body(.capsule(radius: 0.05, halfLength: 0.1), [2.9, 0.4, -0.1]), Scenes.body(cube, [3.2, 0.36, 0]), plate], ticks: 90, ways: [Scenes.lift])
   }
   func testBouncingBalls() throws {
     try together([Scenes.floor] + [Float(0), 0.5, 0.9].enumerated().map { k, bounce in Scenes.body(.sphere(0.1), [Float(k), 0.5 + 0.1 * Float(k), 0]) { $0.restitution = bounce } })
