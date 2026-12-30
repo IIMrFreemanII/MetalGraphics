@@ -134,6 +134,8 @@ public final class BodyWorld: SolidWorld {
   private var seated: (tick: Int, motions: [BodyMotion])?
   /// What their own solvers push them with in the tick after each, as far as they have got.
   private var owns = [[BodyGuest.Own]]()
+  /// What they push others with by themselves in the tick after each, as far as they were asked.
+  private var shoves = [[BodyPush]]()
   private let gravity: SIMD3<Float>
   /// The groups that no longer hold in the tick after this one.
   private var frees = [Int: [Int]]()
@@ -338,6 +340,7 @@ public final class BodyWorld: SolidWorld {
     through = min(through, tick)
     for guest in guests { try guest.solver.forget(after: tick) }
     owns.removeLast(max(0, owns.count - 1 - tick))
+    shoves.removeLast(max(0, shoves.count - tick))
     if done > tick { try load(kept.last!) }
   }
 
@@ -358,6 +361,27 @@ public final class BodyWorld: SolidWorld {
     }
     slices[tick]!.write(poses, of: count)
     seated = (tick, motions)
+  }
+  /// What the guests push others with by themselves in the tick after `tick`, as a car does with its wheels, while nothing is on its way.
+  private func shove(_ tick: Int) throws -> [BodyPush] {
+    guard !guests.isEmpty else { return [] }
+    if tick < shoves.count { return shoves[tick] }
+    let pull = length(gravity), rows = UnsafePointer(slices[tick]!.memory.contents.assumingMemoryBound(to: R4.self))
+    let search = BodySearch(input: input, rows: rows, wholes: hung.last { $0.tick <= tick }?.wholes, up: pull > 0 ? SIMD3<Double>(-gravity / pull) : [0, 1, 0])
+    var all = [BodyPush]()
+    for guest in guests {
+      let reaches = try guest.solver.reaches(at: tick), near = reaches.isEmpty ? [] : search.near(reaches, but: guest.passes.union(guest.bodies))
+      guard !near.isEmpty else { continue }
+      all = Self.join(all, try guest.solver.pushes(from: tick, near: near).map { s in
+        guard near.contains(where: { $0.body == s.body }), length(s.impulse) < 1e6, length(s.twist) < 1e6 else { throw ComputeError.invalidBatch }
+        var push = BodyPush(s.body)
+        push.impulse += R4(R3(s.impulse), 0)
+        push.turn = R4(R3(s.twist), 0)
+        return push
+      })
+    }
+    shoves.append(all)
+    return all
   }
   /// The guests go through the tick too that was done last, with what it did to them.
   private func take() throws {
@@ -400,7 +424,7 @@ public final class BodyWorld: SolidWorld {
     let hang = hung.last { $0.tick <= first }
     if let hang { solver.hang(hang.wholes) }
     try seat(first)
-    let holds = guests.isEmpty ? [] : zip(input.guests, owns[first]).map { $1.push($0, against: gravity) }
+    let holds = guests.isEmpty ? [] : Self.join(zip(input.guests, owns[first]).map { $1.push($0, against: gravity) }, try shove(first))
     for t in sent..<min(tick, sent + each, next) {
       // From there on other bodies hang together.
       if t > first, cuts[t] != nil { break }

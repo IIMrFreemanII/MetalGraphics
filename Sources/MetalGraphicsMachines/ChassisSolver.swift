@@ -298,7 +298,7 @@ final class ChassisSolver {
     near!.weigh(whole.mass, whole.center, whole.inertia)
   }
   /// What each of those got from its wheels since then, in its own seconds.
-  var given: [(push: V3, twist: V3, held: V3)] { near?.given ?? [] }
+  var given: [MachinePush] { near?.given ?? [] }
   /// Where its wheels may touch something within so many seconds.
   func reaches(_ seconds: Double) -> [MachineReach] {
     pose()
@@ -724,7 +724,7 @@ final class ChassisSolver {
     (shown[0], shown[1], shown[2], shown[3], shown[4], shown[5]) = (weight, slip.x, slip.y, grip.force.x, grip.force.y, grip.use)
     let rub = ahead * grip.force.x + side * grip.force.y, force = n * weight + rub
     // What lies about gets its part of that back.
-    for q in ground.touched { lying.pushed(q.piece - ground.fixed, -(q.pull * (weight / size) + rub * (q.length / o.length)), at: q.at, h) }
+    for q in ground.touched { lying.pushed(q.piece - ground.fixed, -(q.pull * (weight / size) + rub * (q.length / o.length)), at: q.at, speed: runs + simd_cross(turns, q.at - centre), h) }
     let resist = -TyreHeat.rolling(t, air) * weight * t.radius * tanh(spin * 5), trail = grip.moment * spin / (abs(spin) + 0.5)
     if let heat = t.heat {
       TyreHeat.step(

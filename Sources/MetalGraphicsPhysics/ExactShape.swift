@@ -25,6 +25,10 @@ public final class ExactShape: Hashable, Sendable {
   /// As the shaders have it (Shaders/Exact.h).
   let rows: [R4]
   private let mark: Int
+  /// What it was made from.
+  private let positions: [SIMD3<Float>], indices: [UInt32]
+  /// Its triangles as a body with this shape has them, for whoever else meets it.
+  public var triangles: (corners: [SIMD3<Float>], indices: [UInt32]) { (positions.map { turn.inverse.act($0 - center) }, indices) }
 
   /// The most triangles that something that stands may have.
   public static let mostTriangles = 1_000_000
@@ -40,7 +44,7 @@ public final class ExactShape: Hashable, Sendable {
     let mesh = try ExactTriangles(Welded(positions, indices))
     (isLoose, center, turn, cell, apart) = (false, mesh.center, simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), 0, 0)
     (detail, half, reach, inertia, rows) = (mesh.count, mesh.half, mesh.reach, .one, mesh.rows)
-    mark = Self.mark(rows)
+    (mark, self.positions, self.indices) = (Self.mark(rows), positions, indices)
   }
 
   /// What is loose: its surface has to be closed. `cell` is how fine its grid is in metres; without one its longest side has 80 cells. Thinner parts than two of them can slip through each other.
@@ -59,7 +63,7 @@ public final class ExactShape: Hashable, Sendable {
     }
     (self.half, self.reach, detail) = (half, reach, places.points.count)
     rows = Self.rows(field.moved(by: -mass.center), places, -mass.center, mass.turn)
-    mark = Self.mark(rows)
+    (mark, self.positions, self.indices) = (Self.mark(rows), positions, indices)
   }
 
   /// Where the body is when the points that it was made from have their origin at `position` and are turned by `rotation`.

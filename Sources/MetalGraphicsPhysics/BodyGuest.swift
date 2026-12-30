@@ -33,6 +33,10 @@ public protocol GuestSolver: AnyObject {
   func go(from tick: Int, with blow: BodyBlow) throws
   /// What it was told of the way from this tick on is no longer so.
   func forget(after tick: Int) throws
+  /// Where it may touch bodies by itself on the way from a tick that it has got to to the next one. Nowhere, unless it says so.
+  func reaches(at tick: Int) throws -> [BodyReach]
+  /// What it pushes those with on that way that are near these places, none more than once. It is asked for each tick once, before `go` takes it there, and again when it had to forget that.
+  func pushes(from tick: Int, near: [BodyNear]) throws -> [BodyShove]
 }
 
 /// Something among solid bodies that has a solver of its own (docs/Physics.md ▸ What has a solver of its own).
@@ -40,6 +44,9 @@ public protocol GuestSolver: AnyObject {
 /// Before each tick it is where that solver has it, as fast as it says. Through the tick it is a body like others, of all that it weighs, but nothing pulls it down: that and all else that pushes
 /// it from elsewhere is up to its own solver. What the others did to it by the end this is told, and it goes through the same tick with it. So a wall slows it down by what the wall takes to
 /// break and no more, and one that holds stops it.
+///
+/// What it touches with something that is none of its `bodies`, as a car does with its wheels, its solver finds out itself: before each tick it is told what is near there, and says what it pushes
+/// that with.
 public struct BodyGuest {
   /// The bodies that it is made of, all with a mass and without joints and bonds. What each of them weighs by itself does not count.
   public var bodies: [Int]

@@ -104,7 +104,7 @@ final class MachineNearTests: XCTestCase {
     let m = ChassisSolverTests.car(speed: 9), run = try MachineRun(m, led: true), again = try MachineRun(m, led: true)
     let brick = try brick([0.25, 0.065, 0.12], at: [2.3, 0.0325, 0.6], mass: 4)
     func near(_ tick: Int) -> [MachineNear] { (15..<60).contains(tick) ? [brick] : [] }
-    var told = [[(push: V3, twist: V3, held: V3)]]()
+    var told = [[MachinePush]]()
     for tick in 0..<100 {
       told.append(run.press(from: tick, on: near(tick)))
       run.go(from: tick, with: tick == 30 ? MachineBlow(impulse: [-300, 0, 0]) : .none)

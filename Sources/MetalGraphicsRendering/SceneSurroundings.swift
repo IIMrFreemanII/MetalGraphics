@@ -63,8 +63,8 @@ public struct SceneSurroundings: Equatable, Sendable {
   /// Whether the first vehicle of a scene goes among its solid bodies: when these are worked out as they are drawn, and one of them is more than its own solver takes.
   public static func goesAmong(_ bodies: BodySettings?, _ objects: [SceneObject]) -> Bool {
     guard bodies?.asShown == true, let host = host(objects), !objects.contains(where: { $0.rig?.kind == .workcell }) else { return false }
-    let held = held(objects)
-    return objects.contains { $0.id != host && $0.physics != nil && (!takes($0, held) || !$0.copies.isEmpty) }
+    let held = held(objects), copied = Set(objects.lazy.flatMap { $0.copies.lazy.map(\.of) })
+    return objects.contains { $0.id != host && $0.physics != nil && (!takes($0, held) || copied.contains($0.id)) }
   }
   /// What joints hang on.
   private static func held(_ objects: [SceneObject]) -> Set<UUID> { objects.reduce(into: []) { all, o in o.physics?.joints.forEach { all.insert($0.target) } } }

@@ -57,6 +57,12 @@ public struct MachineNear: Equatable, Sendable {
   var isLoose: Bool { mass > 0 && inertia.min() > 0 && (form.isBall || form.hull != nil) }
 }
 
+/// What one of the things near its wheels gets on the way from a tick to the next, in N·s, and in N·m·s about its place: from the vehicle, and from the ground and the others near it.
+public struct MachinePush: Equatable, Sendable {
+  public internal(set) var push = SIMD3<Double>.zero, twist = SIMD3<Double>.zero, held = SIMD3<Double>.zero, bound = SIMD3<Double>.zero
+  static func * (a: Self, scale: Double) -> Self { Self(push: a.push * scale, twist: a.twist * scale, held: a.held * scale, bound: a.bound * scale) }
+}
+
 /// Where one of a vehicle's wheels may touch something on the way from a tick to the next: within a disc around its middle, across its axle and `half` to both sides.
 public struct MachineReach: Equatable, Sendable {
   public var place, axle: SIMD3<Double>, radius, half: Double

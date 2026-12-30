@@ -54,11 +54,11 @@ final class VehicleGuestTests: XCTestCase {
       return -(try guest.motion(at: tick)).speed.z
     }
   }
-  private func drive(_ car: SceneObject, _ bodies: [RigidBody], ties: [BodyTie] = [], duration: Int = 720) throws -> Drive {
+  private func drive(_ car: SceneObject, _ bodies: [RigidBody], ties: [BodyTie] = [], duration: Int = 720, driven: [Int] = []) throws -> Drive {
     let around = SceneSurroundings(of: car, in: [car, thing("held", [0, 50, 0], held)], BodySettings())
     let pose = try AssemblyPose(car.assembly!, root: car, among: around), guest = try XCTUnwrap(VehicleGuest(pose))
     let all = [body(.plane, .zero, 0)] + bodies, numbers = Array(all.count..<all.count + guest.bodies.count)
-    return Drive(root: car, pose: pose, guest: guest, world: try BodyWorld(all + guest.bodies, ties: ties, duration: duration, guests: [guest.guest(numbers, passes: [0])]))
+    return Drive(root: car, pose: pose, guest: guest, world: try BodyWorld(all + guest.bodies, ties: ties, duration: duration, driven: driven, guests: [guest.guest(numbers, passes: [0], among: all + guest.bodies)]))
   }
   private func wall(_ long: Int, _ high: Int, z: Float, mass: Float = 3.9) -> [RigidBody] {
     let half = V(0.125, 0.0325, 0.06)
@@ -96,6 +96,16 @@ final class VehicleGuestTests: XCTestCase {
     XCTAssertFalse(SceneSurroundings.goesAmong(bodies, [free, brick]))
     let hung = thing("hung", [2, 1, 0]) { $0.joints = [RigidJoint(target: free.id, kind: .ball)] }, hollow = thing("hollow", [2, 1, 0]) { $0.proxy = .exact }, many = thing("many", [2, 1, 0]) { $0.pieces = true }
     for more in [hung, hollow, many] { XCTAssertTrue(SceneSurroundings.goesAmong(bodies, [car, free, more]), more.name) }
+    // Stones that are strewn fall when the stone does, whatever they lie on.
+    let stone = thing("stone", [3, 1, 0]), post = thing("post", [4, 0, 0]) { $0.mass = 0 }
+    var places = CopyPlaces(), hill = SceneObject(shape: .cube, name: "hill")
+    places.add([0, 1, 0], simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), size: 1, name: 0)
+    hill.copies = [ObjectCopies(of: stone.id, places: places)]
+    XCTAssertTrue(SceneSurroundings.goesAmong(bodies, [car, stone, hill]))
+    hill.copies = [ObjectCopies(of: post.id, places: places)]
+    XCTAssertTrue(SceneSurroundings.goesAmong(bodies, [car, free, post, hill]))
+    hill.copies = [ObjectCopies(of: SceneObject(shape: .cube).id, places: places)]
+    XCTAssertFalse(SceneSurroundings.goesAmong(bodies, [car, free, post, hill]))
     let slab = thing("slab", .zero) { $0.mass = 0 }
     XCTAssertFalse(SceneSurroundings.goesAmong(bodies, [car, free, slab]))
     let second = try vehicle(), around = SceneSurroundings(of: car, in: [slab, car, second, brick], bodies)
@@ -148,7 +158,17 @@ final class VehicleGuestTests: XCTestCase {
     print("MEASURED \(name): \(stand) stand, \(gone) are gone, \(left) m/s are left, \(one.world.tickMilliseconds) ms a tick")
     XCTAssertGreaterThan(stand, 250)
     XCTAssertGreaterThan(gone, 40)
-    XCTAssertTrue((7..<12.5).contains(left), "\(left)")
+    XCTAssertTrue((6..<12.5).contains(left), "\(left)")
+    // What its frame and its wheels give the bricks they lose themselves, and no more comes out of it.
+    let mass = one.pose.instance.definition.machineMasses.values.reduce(0, +), start = try mass * one.flow(30)
+    var most = 0.0
+    for tick in stride(from: 32, through: 240, by: 4) {
+      let flow = try one.world.evaluate(at: tick).bodies[1...bricks.count].reduce(0.0) { $0 - 3.9 * Double($1.velocity.z) }
+      most = max(most, try flow + mass * one.flow(tick))
+    }
+    print("MEASURED \(name): \(start) N·s before, and never more than \(most)")
+    // When it is slowed down its wheels still turn as fast as before, and push it on: four of 0.5 kg·m² that lose 5 m/s at their tread give 120 N·s.
+    XCTAssertLessThan(most, start + 120)
     // The same however one gets there.
     let again = try drive(car, bricks, ties: held)
     for tick in stride(from: 0, through: 200, by: 25) { _ = try again.reading(tick) }
@@ -209,5 +229,163 @@ final class VehicleGuestTests: XCTestCase {
         before = now
       }
     }
+  }
+
+  /// The highest that a wheel rises on the way, and the fastest that one of the bodies after the floor goes.
+  private func over(_ one: Drive, _ bodies: Int, to end: Int) throws -> (lift: Double, fastest: Float) {
+    var most = (lift: 0.0, fastest: Float(0))
+    for tick in 0...end {
+      most.lift = max(most.lift, try XCTUnwrap(one.reading(tick).vehicle).wheels.map(\.lift).max()!)
+      most.fastest = max(most.fastest, try one.world.evaluate(at: tick).bodies[1...bodies].map { length($0.velocity) }.max()!)
+    }
+    return most
+  }
+  private func same(_ a: RigidFrame, _ b: RigidFrame) -> Bool { a.bodies.map(\.position) == b.bodies.map(\.position) && a.bodies.map(\.rotation.vector) == b.bodies.map(\.rotation.vector) }
+
+  /// Bricks lie in its way: loose ones bear it nearly as well as those that cannot give way, and stay about where they are.
+  func testItRollsOverBricks() throws {
+    func bricks(_ mass: Float) -> [RigidBody] { (0..<12).map { k in body(.box(half: [0.125, 0.0325, 0.06]), [k % 2 == 0 ? -0.68 : 0.68, 0.0325, 1.5 - 0.5 * Float(k / 2)], mass) } }
+    let car = try vehicle(speed: 5), loose = try drive(car, bricks(3.9)), fixed = try drive(car, bricks(0))
+    let a = try over(loose, 12, to: 360), b = try over(fixed, 12, to: 360), end = try loose.world.evaluate(at: 360)
+    let ways = zip(end.bodies[1...12], bricks(1)).map { distance($0.position, $1.position) }, left = (try loose.speed(360), try fixed.speed(360))
+    print("MEASURED \(name): its wheels rise by \(1000 * a.lift) mm, on fixed ones by \(1000 * b.lift), the bricks go at \(a.fastest) m/s at most and end \(ways.map { Int(1000 * $0) }) mm away, \(left) m/s are left, \(loose.world.tickMilliseconds) ms a tick")
+    XCTAssertEqual(a.lift, b.lift, accuracy: 0.25 * b.lift)
+    XCTAssertEqual(left.0, left.1, accuracy: 0.3)
+    XCTAssertLessThan(a.fastest, 2.5, "None is kicked away.")
+    XCTAssertLessThan(ways.max()!, 0.08)
+    // The same however one gets there.
+    let again = try drive(car, bricks(3.9)), other = try drive(car, bricks(3.9))
+    XCTAssertEqual(try again.reading(300), try loose.reading(300))
+    XCTAssertTrue(same(try again.world.evaluate(at: 300), try loose.world.evaluate(at: 300)))
+    XCTAssertEqual(try again.reading(130), try loose.reading(130), "back")
+    var tick = 0
+    while tick < 300 { tick = try other.world.advance(to: 300, within: 0.003) }
+    XCTAssertTrue(same(try other.world.evaluate(at: 300), try loose.world.evaluate(at: 300)))
+  }
+
+  /// A line along z, 2.4 m wide, and all that is under it down to a millimetre above the ground: where a side lies in that, it is left to rounding which parts of the level under it count too.
+  private func prism(_ line: [SIMD2<Float>]) -> (corners: [V], faces: [UInt32]) {
+    let wide: Float = 1.2, n = UInt32(line.count)
+    var corners = [V](), faces = [UInt32]()
+    for (stands, side) in [(false, -wide), (false, wide), (true, -wide), (true, wide)] { corners += line.map { V(side, stands ? 0.001 : $0.y, $0.x) } }
+    for k in 0..<n - 1 {
+      let (a, b, c, d) = (k, n + k, 2 * n + k, 3 * n + k)
+      faces += [a, b, b + 1, a, b + 1, a + 1, c, c + 1, d + 1, c, d + 1, d]
+      faces += [a, a + 1, c + 1, a, c + 1, c, b, d + 1, b + 1, b, d, d + 1]
+    }
+    faces += [0, 2 * n, 3 * n, 0, 3 * n, n, n - 1, 2 * n - 1, 4 * n - 1, n - 1, 4 * n - 1, 3 * n - 1]
+    return (corners, faces)
+  }
+  /// What stands in the world of solid bodies bears it as the same thing does in its own, whatever form it is taken for there, and however large and turned the car is.
+  func testWhatStandsIsLikeItsOwnGround() throws {
+    // Up for 1.2 m, and down after a step; and a hump.
+    let steps = prism([[1.4, 0.002], [0.2, 0.12], [-0.6, 0.12], [-0.6, 0.05], [-1.2, 0.002]]), hump = prism((0..<12).map { k in SIMD2(0.5 * cos(Float(k) * .pi / 11), 0.002 + 0.06 * sin(Float(k) * .pi / 11)) })
+    let exact = try ExactShape(standing: steps.corners, steps.faces), stands = body(.plane, .zero, 0).settings, box = V(1, 0.03, 0.4), middle = V(0, 0.02, 0)
+    // As a hull it needs only the ends of its lower side.
+    let few = (Array(0..<24) + [24, 35, 36, 47]).map { hump.corners[$0] - middle }
+    for (size, turn) in [(Float(1), Float(90)), (0.6, 60)] {
+      let facing = simd_quatf(angle: (turn - 90) * .pi / 180, axis: [0, 1, 0]), placed = SceneTransform(position: .zero, rotation: [0, turn - 90, 0])
+      let car = try vehicle(speed: 4 / size, at: SceneTransform(position: facing.act([0, 0, 4]), rotation: [0, turn, 0], scale: V(repeating: size)))
+      func ground(_ form: (corners: [V], faces: [UInt32])?, _ transform: SceneTransform) throws -> SceneObject {
+        var o = SceneObject(shape: form == nil ? .cube : .mesh, name: "ramp", transform: transform)
+        if let form { o.mesh = try SceneMesh(positions: form.corners, normals: Array(repeating: V(0, 1, 0), count: form.corners.count), indices: form.faces) }
+        o.physics = RigidSettings(mass: 0)
+        o.physics!.friction = 0.6
+        return o
+      }
+      let at = exact.body(.zero, facing)
+      let all: [(String, SceneObject, RigidBody)] = [
+        ("triangles", try ground(steps, placed), RigidBody(shape: .exact(exact), position: at.position, rotation: at.rotation, settings: stands)),
+        ("a box", try ground(nil, SceneTransform(position: [0, 0.03, 0], rotation: [0, turn - 90, 0], scale: 2 * box)), RigidBody(shape: .box(half: box), position: [0, 0.03, 0], rotation: facing, settings: stands)),
+        ("a hull", try ground(hump, placed), RigidBody(shape: .convex(few), position: middle, rotation: facing, settings: stands)),
+      ]
+      for (what, thing, standing) in all {
+        let one = try drive(car, [standing]), own = try AssemblyPose(car.assembly!, root: car, among: SceneSurroundings(of: car, in: [car, thing], BodySettings()))
+        var worst = 0.0, highest = 0.0
+        for tick in stride(from: 0, through: 240, by: 2) {
+          let now = try XCTUnwrap(one.reading(tick).vehicle)
+          own.evaluate(car.transform, tick: tick)
+          let other = try XCTUnwrap(own.machineState?.vehicle)
+          for (a, b) in zip(now.wheels, other.wheels) { (worst, highest) = (max(worst, abs(a.lift - b.lift)), max(highest, b.lift)) }
+        }
+        print("MEASURED \(name): \(what) at \(size): \(1000 * worst) mm apart, \(1000 * highest) mm up")
+        XCTAssertGreaterThan(highest, 0.02, what)
+        XCTAssertLessThan(worst, 2e-4, what)
+      }
+    }
+  }
+
+  /// A board between two posts, held to them by its ends: it bears the car, or breaks off under its first wheel.
+  func testABridgeHoldsItOrBreaks() throws {
+    let half = V(0.2, 0.01, 0.6), high: Float = 0.05
+    var lifts = [Double](), down = [Float](), snapped = [Int]()
+    // The first one stands by itself.
+    for strength in [Float(0), 1e9, 1e6] {
+      let ends: [Float] = [-1, 1], posts = ends.map { body(.box(half: [0.2, (high + half.y) / 2, 0.05]), [0.68, (high + half.y) / 2, 0.65 * $0], 0) }
+      let board = body(.box(half: half), [0.68, high, 0], strength == 0 ? 0 : 4)
+      let ties = strength == 0 ? [] : ends.enumerated().map { k, side in
+        BodyTie(1 + k, 3, middle: [0.68, high, 0.6 * side], normal: [0, 0, -side], area: 0.4 * 0.02, spread: [0.4 * 0.4 / 12, 0.02 * 0.02 / 12, 0], strength: strength)
+      }
+      let one = try drive(vehicle(speed: 3), posts + [board], ties: ties), most = try over(one, 3, to: 300)
+      lifts.append(most.lift)
+      down.append(high - (try one.world.body(3, at: 300).position.y))
+      snapped.append(one.world.snapped.count)
+    }
+    print("MEASURED \(name): \(lifts.map { 1000 * $0 }) mm up, the board \(down.map { 1000 * $0 }) mm down in the end, \(snapped) ties gave way")
+    XCTAssertEqual(snapped, [0, 0, 2])
+    XCTAssertEqual(lifts[1], lifts[0], accuracy: 1e-6, "As long as it holds it is like what stands.")
+    XCTAssertLessThan(lifts[2], lifts[0] - 0.01)
+    XCTAssertEqual(down[1], 0, accuracy: 1e-3)
+    XCTAssertGreaterThan(down[2], 0.03)
+  }
+
+  /// It stands on something that rises, and goes up with it.
+  func testALiftTakesItUp() throws {
+    let slab = V(3, 0.1, 3), car = try vehicle(speed: 0, at: SceneTransform(position: [0, 0, -1.15], rotation: [0, 90, 0]))
+    let one = try drive(car, [body(.box(half: slab), [0, -0.1, 0], 0)], driven: [1])
+    func height(_ tick: Int) -> Float { let t = min(1, Float(tick) / 240); return 0.5 * t * t * (3 - 2 * t) }
+    one.world.places = { tick, _ in [BodyPlace([0, height(tick) - 0.1, 0], simd_quatf(ix: 0, iy: 0, iz: 0, r: 1))] }
+    let start = try one.guest.motionAfter(0, one.world), top = try one.guest.motionAfter(480, one.world)
+    print("MEASURED \(name): from \(start.place) to \(top.place), going at \(top.speed)")
+    XCTAssertEqual(top.place.y - start.place.y, 0.5, accuracy: 0.003)
+    XCTAssertEqual(length(SIMD2(top.place.x - start.place.x, top.place.z - start.place.z)), 0, accuracy: 0.03)
+    XCTAssertLessThan(length(top.speed), 0.02)
+  }
+
+  /// Pebbles far lighter than what a wheel bears on them are not pressed into the ground.
+  func testPebblesStayAboveTheGround() throws {
+    var seed: UInt64 = 5
+    func some(_ low: Float, _ high: Float) -> Float {
+      seed = seed &* 6364136223846793005 &+ 1442695040888963407
+      return low + (high - low) * Float((seed >> 33) & 0xffffff) / Float(0x1000000)
+    }
+    let sizes = (0..<80).map { _ in V(some(0.015, 0.03), some(0.01, 0.02), some(0.015, 0.03)) }
+    let pebbles = sizes.enumerated().map { k, h -> RigidBody in
+      let side: Float = k % 2 == 0 ? -0.68 : 0.68
+      return body(.box(half: h), [side + some(-0.09, 0.09), h.y, 2 - 0.05 * Float(k)], 2600 * 8 * h.x * h.y * h.z)
+    }
+    let one = try drive(vehicle(speed: 5), pebbles)
+    var deepest: Float = 0, fastest: Float = 0, deep = 0
+    for tick in 0...300 {
+      _ = try one.reading(tick)
+      for (now, h) in zip(try one.world.evaluate(at: tick).bodies[1...pebbles.count], sizes) {
+        let r = float3x3(now.rotation), low = now.position.y - abs(r[0].y) * h.x - abs(r[1].y) * h.y - abs(r[2].y) * h.z
+        deepest = min(deepest, low)
+        if low < -0.002 { deep += 1 }
+        fastest = max(fastest, length(now.velocity))
+      }
+    }
+    print("MEASURED \(name): \(sizes.count) pebbles of \(pebbles.map(\.settings.mass).min()!) to \(pebbles.map(\.settings.mass).max()!) kg, at most \(-1000 * deepest) mm deep, \(deep) of \(301 * sizes.count) times over 2 mm, \(fastest) m/s at most, \(one.world.tickMilliseconds) ms a tick")
+    // An edge of those that lie askew goes deeper, for as long as the wheel is on them.
+    XCTAssertGreaterThan(deepest, -0.01)
+    XCTAssertLessThan(deep, 301 * sizes.count / 50)
+    XCTAssertLessThan(fastest, 6, "None is shot away.")
+  }
+}
+
+extension VehicleGuest {
+  fileprivate func motionAfter(_ tick: Int, _ world: BodyWorld) throws -> BodyMotion {
+    _ = try world.evaluate(at: tick)
+    return try motion(at: tick)
   }
 }

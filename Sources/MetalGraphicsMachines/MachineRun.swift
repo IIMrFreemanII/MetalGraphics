@@ -130,19 +130,19 @@ public final class MachineRun: @unchecked Sendable {
       return chassis.reaches(pace(tick) / Self.rate)
     }
   }
-  /// Tells a vehicle that is led what is near its wheels at the last tick it has got to, and gives what each of these gets from them on the way to the next one: N·s, and N·m·s about its place.
-  /// `held` is what it got from the ground and the others near it, in N·s. That is as if nothing else touched the vehicle; `go` then takes it there, with the same things near it.
-  public func press(from tick: Int, on things: [MachineNear]) -> [(push: SIMD3<Double>, twist: SIMD3<Double>, held: SIMD3<Double>)] {
+  /// Tells a vehicle that is led what is near its wheels at the last tick it has got to, and gives what each of these gets on the way to the next one. That is as if nothing else touched the
+  /// vehicle; `go` then takes it there, with the same things near it.
+  public func press(from tick: Int, on things: [MachineNear]) -> [MachinePush] {
     lock.withLock {
       guard blows != nil else { return [] }
       if count == 0 { advance() }
-      guard tick == count - 1, solver.chassis != nil else { return things.map { _ in (.zero, .zero, .zero) } }
+      guard tick == count - 1, solver.chassis != nil else { return things.map { _ in MachinePush() } }
       (trial, nears[tick]) = (nil, things.isEmpty ? nil : things)
       guard !things.isEmpty else { return [] }
       through(tick)
       solver.save(into: spare)
       trial = (tick, spare)
-      return solver.chassis!.given.map { ($0.push * scale, $0.twist * scale, $0.held * scale) }
+      return solver.chassis!.given.map { $0 * scale }
     }
   }
   /// What others did to it from this tick on is no longer so.

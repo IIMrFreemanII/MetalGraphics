@@ -15,6 +15,8 @@ public final class VehicleGuest: GuestSolver {
   private let facing, axes: simd_quatd, size: Double
   private let whole: (mass: Double, center: SIMD3<Double>, inertia: SIMD3<Double>)
   private var seen = 0, other: Int?
+  /// The shapes of all bodies in that world, and of those that came near its wheels as its machine takes them, by their number and, of those that are drawn alike, once.
+  private var shapes = [RigidShape](), forms = [Int: MachineForm?](), boxes = [SIMD3<Float>: MachineForm](), exact = [ExactShape: MachineForm]()
 
   /// Nil for what does not go among them: only the first vehicle of a scene does, and only where its own solver cannot take them (`SceneSurroundings.goesAmong`).
   public init?(_ pose: AssemblyPose) {
@@ -37,9 +39,10 @@ public final class VehicleGuest: GuestSolver {
     _ = run.changed(since: &seen)
   }
 
-  /// As that world takes it: with the numbers that its `bodies` have there, and those of the ground, which its wheels and what hangs under it touch by themselves.
-  public func guest(_ numbers: [Int], passes: Set<Int>) -> BodyGuest {
-    BodyGuest(numbers, passes: passes, mass: whole.mass, inertia: whole.inertia, center: middle, turn: facing * axes, solver: self)
+  /// As that world takes it: with the numbers that its `bodies` have there `among` all of them, and those of the ground, which its machine has too.
+  public func guest(_ numbers: [Int], passes: Set<Int>, among all: [RigidBody]) -> BodyGuest {
+    shapes = all.map(\.shape)
+    return BodyGuest(numbers, passes: passes, mass: whole.mass, inertia: whole.inertia, center: middle, turn: facing * axes, solver: self)
   }
   /// The tick from which it goes another way than that world knows, as when it was steered by hand, or nil: then the world has to work out anew what comes after it (`BodyWorld.changed`).
   public func changed() -> Int? {
@@ -58,6 +61,63 @@ public final class VehicleGuest: GuestSolver {
     let back = facing.inverse
     run.go(from: tick, with: MachineBlow(impulse: place.inside(way: blow.impulse), twist: back.act(blow.twist) / (size * size), shift: place.inside(way: blow.shift), turn: back.act(blow.turn)))
   }
+  public func reaches(at tick: Int) throws -> [BodyReach] {
+    run.reaches(at: tick).map { BodyReach(place.outside($0.place), axle: facing.act($0.axle), radius: $0.radius * size, half: $0.half * size) }
+  }
+  /// Its tyres roll over what is near them, and their sides push it.
+  public func pushes(from tick: Int, near: [BodyNear]) throws -> [BodyShove] {
+    let back = facing.inverse
+    var bodies = [BodyNear](), things = [MachineNear]()
+    for b in near {
+      guard let form = form(b.body) else { continue }
+      let m = b.motion, q = back * m.turn
+      bodies.append(b)
+      things.append(MachineNear(
+        form, at: SIMD3<Float>(place.inside(m.place)), turn: simd_quatf(vector: SIMD4<Float>(q.vector)), speed: SIMD3<Float>(place.inside(way: m.speed)), spin: SIMD3<Float>(back.act(m.spin)),
+        mass: Float(b.mass), inertia: SIMD3<Float>(b.inertia / (size * size)), grip: Float(b.friction)))
+    }
+    return zip(bodies, run.press(from: tick, on: things)).compactMap { b, got in
+      guard got.push != .zero || got.twist != .zero else { return nil }
+      let push = place.outside(way: got.push), held = place.outside(way: got.held), twist = size * size * facing.act(got.twist), bound = size * size * facing.act(got.bound)
+      let much = length(push), against = much > 0 ? -dot(held, push) / much : 0
+      // What is squeezed between a wheel and what it lies on would go into that, the deeper the lighter it is. When a push is more than it bears it also gets some of what held against that: with
+      // all of it, it goes as it did in the machine's own tick.
+      let part = b.mass > 0 && against > 0 ? max(0, min(1, (much - Self.bears * b.mass) / against)) : 0
+      // The harder it is squeezed, the more evenly it is pressed onto that: what the twist adds at its edge counts too.
+      var evens = part > 0 ? 1.0 : 0
+      if b.mass > 0, against > 0, part == 0 {
+        let edge = length(b.motion.turn.inverse.act(twist) / b.inertia) * (1.5 * b.inertia.sum() / b.mass).squareRoot()
+        evens = max(0, 1 - (Self.bears - min(much, against) / b.mass) / max(1e-9, edge))
+      }
+      return BodyShove(b.body, impulse: push + part * held, twist: twist + evens * bound)
+    }
+  }
+  /// How much faster a push may make something go in a tick that is squeezed, in m/s: at four small steps that presses it 2 mm into what it lies on.
+  private static let bears = 9.5
+  private func form(_ i: Int) -> MachineForm? {
+    if let known = forms[i] { return known }
+    func corners(_ p: [SIMD3<Float>]) -> [SIMD3<Double>] { p.map { SIMD3<Double>($0) / size } }
+    let made: MachineForm?
+    switch shapes[i] {
+    case .sphere(let r): made = try? MachineForm(ball: Double(r) / size)
+    case .box(let half):
+      made = boxes[half] ?? (try? MachineForm(around: corners((0..<8).map { half * SIMD3($0 & 1 == 0 ? -1 : 1, $0 & 2 == 0 ? -1 : 1, $0 & 4 == 0 ? -1 : 1) })))
+      boxes[half] = made
+    case .capsule(let r, let long):
+      made = try? MachineForm(around: corners((0..<48).map { k in
+        let around = Float(k % 8) * .pi / 4, up = Float(k / 8 % 3) * .pi / 6, side: Float = k < 24 ? 1 : -1
+        return SIMD3(r * cos(up) * cos(around), side * (long + r * sin(up)), r * cos(up) * sin(around))
+      } + [SIMD3(0, long + r, 0), SIMD3(0, -long - r, 0)]))
+    case .plane: made = try? MachineForm(corners: corners([[-500, 0, -500], [500, 0, -500], [500, 0, 500], [-500, 0, 500]]), indices: [0, 2, 1, 0, 3, 2], isLoose: false)
+    case .convex(let points): made = try? MachineForm(around: corners(points))
+    case .exact(let shape):
+      let (points, indices) = exact[shape] == nil ? shape.triangles : ([], [])
+      made = exact[shape] ?? (try? MachineForm(corners: corners(points), indices: indices, isLoose: shape.isLoose))
+      exact[shape] = made
+    }
+    forms[i] = .some(made)
+    return made
+  }
   public func forget(after tick: Int) throws {
     look()
     run.forget(after: tick)
@@ -72,4 +132,5 @@ extension VehiclePlace {
   func outside(_ p: SIMD3<Double>) -> SIMD3<Double> { root.position.double + way.act(root.scale.double * (drawn.p.double + drawn.q.double.act(p))) }
   func outside(way p: SIMD3<Double>) -> SIMD3<Double> { way.act(root.scale.double * drawn.q.double.act(p)) }
   func inside(way p: SIMD3<Double>) -> SIMD3<Double> { drawn.q.double.inverse.act(way.inverse.act(p) / root.scale.double) }
+  func inside(_ p: SIMD3<Double>) -> SIMD3<Double> { drawn.q.double.inverse.act(way.inverse.act(p - root.position.double) / root.scale.double - drawn.p.double) }
 }

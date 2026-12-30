@@ -22,6 +22,8 @@ final class LooseSolver {
   /// What is drawn inside something else comes out slowly: past the depth at which a contact alone would throw it out at this
   /// speed, in m/s, it is ten times softer.
   private static let gentle = 0.5
+  /// In m/s.
+  private static let away = 3.0
 
   struct Thing {
     let hull: HullShape?
@@ -75,9 +77,8 @@ final class LooseSolver {
   private let across: [[(V3, V3, V3)]]
   /// What stands among those that are only here for a tick, or goes its way whatever pushes it. The ground has them after the loose ones.
   private var fixed = [(frame: Frame, moves: Bool, form: MachineForm)]()
-  /// Which of those that are only here for a tick each is, the loose ones first, and what it got from the vehicle: N·s, and N·m·s about its middle, and N·s from all else that it touches. Empty for
-  /// things that lie about for good.
-  private var order = [Int](), got = [(push: V3, twist: V3, held: V3)]()
+  /// Which of those that are only here for a tick each is, the loose ones first, and what it got, about its middle. Empty for things that lie about for good.
+  private var order = [Int](), got = [MachinePush]()
   private var isLed: Bool { !order.isEmpty }
   private var frames: [Frame]
   private var force, torque: [V3]
@@ -138,7 +139,7 @@ final class LooseSolver {
     (ground, gravity, up, across, bursts) = (own.ground, own.gravity, own.up, own.across, [])
     let loose = all.indices.filter { all[$0].isLoose }, others = all.indices.filter { !all[$0].isLoose }
     order = loose + others
-    got = .init(repeating: (.zero, .zero, .zero), count: all.count)
+    got = .init(repeating: MachinePush(), count: all.count)
     count = loose.count
     let l = log(1e-3), calm = -l / (.pi * .pi + l * l).squareRoot()
     /// Where the middle is that its form has, and how that goes.
@@ -175,12 +176,13 @@ final class LooseSolver {
     state.deallocate()
     heard?.deallocate()
   }
-  /// What each of those that were near the wheels got from the vehicle so far, in the order in which they were given: N·s, and N·m·s about where it was said to be. `held` is what it got from all else.
-  var given: [(push: V3, twist: V3, held: V3)] {
+  /// What each of those that are near the wheels got so far, in the order in which they were given.
+  var given: [MachinePush] {
     var out = got
     for (k, i) in order.enumerated() {
       let (turn, center) = k < count ? (M3(things[k].facing), things[k].center) : (fixed[k - count].frame.turn, fixed[k - count].form.center)
-      out[i] = (got[k].push, got[k].twist + simd_cross(turn * center, got[k].push), got[k].held)
+      let g = got[k], arm = turn * center
+      out[i] = MachinePush(push: g.push, twist: g.twist + simd_cross(arm, g.push), held: g.held, bound: g.bound + simd_cross(arm, g.held))
     }
     return out
   }
@@ -358,19 +360,26 @@ final class LooseSolver {
       if ball {
         // What it rolls on gives.
         let w = simd_length(a.spin)
-        if w > 1e-9 { torque[i] -= a.spin * (min(0.01 * size * things[i].radius, 0.3 * things[i].inertia[0][0] * w / h) / w) }
+        if w > 1e-9 {
+          let slows = a.spin * (min(0.01 * size * things[i].radius, 0.3 * things[i].inertia[0][0] * w / h) / w)
+          torque[i] -= slows
+          if isLed { got[i].bound -= slows * h }
+        }
       }
       switch other {
       case .thing(let j):
         force[j] -= f
         torque[j] -= simd_cross(xb - b.origin, f)
-        if isLed { (got[i].held, got[j].held) = (got[i].held + f * h, got[j].held - f * h) }
+        if isLed {
+          bear(i, f * h, at: xa)
+          bear(j, -f * h, at: xb)
+        }
       case .hull:
         push -= f
         moment -= simd_cross(xb - vehicle[0].origin, f)
         if isLed { give(i, f * h, at: xa) }
       case .level, .piece:
-        if isLed { got[i].held += f * h }
+        if isLed { bear(i, f * h, at: xa) }
       }
     }
   }
@@ -379,10 +388,24 @@ final class LooseSolver {
     got[k].push += push
     got[k].twist += simd_cross(x - (k < count ? frames[k] : fixed[k - count].frame).origin, push)
   }
-  /// What a wheel does to one of them in a step of `h`.
-  func pushed(_ i: Int, _ f: V3, at x: V3, _ h: Double) {
+  /// N·s that one of them got from the ground or from another one.
+  private func bear(_ k: Int, _ push: V3, at x: V3) {
+    got[k].held += push
+    got[k].bound += simd_cross(x - frames[k].origin, push)
+  }
+  /// What a wheel, whose tread goes at `speed` there, does to one of them in a step of `h`.
+  func pushed(_ i: Int, _ f: V3, at x: V3, speed: V3, _ h: Double) {
     guard !frozen else { return }
-    if isLed { give(i, f * h, at: x) }
+    var f = f
+    if isLed {
+      if i < count {
+        // Something light that a tread catches by its side gets away no faster from it than this.
+        let size = simd_length(f), n = f / max(1e-12, size), a = frames[i], lever = a.turn.transpose * simd_cross(x - a.origin, n)
+        let bears = max(0, simd_dot(speed - a.speed(x), n) + Self.away) / (h * (1 / things[i].mass + simd_dot(lever, things[i].light * lever)))
+        if size > bears { f *= bears / size }
+      }
+      give(i, f * h, at: x)
+    }
     guard i < count else { return }
     force[i] += f
     torque[i] += simd_cross(x - frames[i].origin, f)
@@ -453,7 +476,7 @@ final class LooseSolver {
     touches.removeAll(keepingCapacity: true)
     var gap: Double
     let one = things[i], up = ground.up
-    var grip = one.grip, calm = one.calm, bounce = one.bounce
+    var grip = one.grip, calm = one.calm, bounce = one.bounce, eases = !isLed
     switch pairs[k].two {
     case .level:
       let height = simd_dot(move, up) - ground.level
@@ -494,6 +517,8 @@ final class LooseSolver {
         if gap < Self.ahead { touches.append(Touch(one: move - n * one.radius, two: n * two.radius, normal: n, gap: gap)) }
       }
     case .hull(let h):
+      // Of what a tread has rolled over a wheel's side is not to make more than it is: that comes out slowly.
+      eases = true
       gap = one.hull.map { solid($0, turn, move, hulls[h]) } ?? ball(one.radius, move, hulls[h])
       if let axle = solids[h].axle { touches.removeAll { abs(simd_dot($0.normal, axle)) < 0.7 } }
     }
@@ -508,7 +533,7 @@ final class LooseSolver {
     case .hull: other = (1 / bulk.mass, vehicle[0].turn * bulk.light * vehicle[0].turn.transpose, vehicle[0].origin + vehicle[0].turn * bulk.center)
     default: break
     }
-    let stiff = isLed ? Self.stiffer : Self.stiff, soft = isLed ? .infinity : (Self.gentle + 10 * bounce) * 2 * calm / Self.stiff
+    let stiff = isLed ? Self.stiffer : Self.stiff, soft = eases ? (Self.gentle + 10 * bounce) * 2 * calm / stiff : .infinity
     for t in touches {
       let n = b.turn * t.normal, x = b.origin + b.turn * ((t.one + t.two) / 2), ra = x - a.origin, rb = x - other.2
       /// The mass that a push at this place along `d` has to move.
