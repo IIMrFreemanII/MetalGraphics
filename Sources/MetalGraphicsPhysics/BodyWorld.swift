@@ -50,7 +50,9 @@ extension RigidWorld: SolidWorld {
 public struct BodySettings: Codable, Equatable, Hashable, Sendable {
   /// How many small steps each tick has: one of `BodyWorld.choices`. More of them carry heavy things on light ones, and take longer.
   public var steps: Int
-  public init(steps: Int = 4) { self.steps = steps }
+  /// Whether the copies that operations put on a thing are bodies when what they are copies of is one. None in scenes saved before they could be: there they stand as if nothing were there.
+  public var copies: Bool?
+  public init(steps: Int = 4, copies: Bool? = true) { (self.steps, self.copies) = (steps, copies) }
   public var isValid: Bool { BodyWorld.choices.contains(steps) }
 }
 

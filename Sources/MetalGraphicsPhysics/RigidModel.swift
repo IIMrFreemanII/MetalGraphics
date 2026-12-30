@@ -66,11 +66,25 @@ public struct RigidImpulse: Codable, Equatable, Sendable {
 /// and each keeps its own shape for contacts.
 public struct RigidBond: Codable, Hashable, Sendable {
   public var group: UUID
-  /// How hard a hit has to be to break it: the change of speed in m/s that it would give the whole. Lying still is 0.08.
+  /// How hard a hit has to be to break it: the change of speed in m/s that it would give the whole. Lying still is 0.08. It does not count with a `tension`.
   public var strength: Float
-  public init(group: UUID, strength: Float = 1) {
+  /// How much the material between two of them bears, in MPa. With it each holds to each by itself, by the face that they share, and gives way by itself: whoever makes the bodies finds these
+  /// faces, for a `BodyWorld` is told of them as `BodyTie`s. Without it the group holds as one, and comes apart as one.
+  public var tension: Float?
+  /// Whether they do not hold to what stands beside them, as a wall does to its foundation. Only there when it is so, and only counts with a `tension`.
+  public var isFree: Bool?
+  /// How far apart two faces may be, in metres, and still hold each other: mortar has a width. None: whoever finds them decides. It only counts with a `tension`.
+  public var gap: Float?
+  public init(group: UUID, strength: Float = 1, tension: Float? = nil) {
     self.group = group
     self.strength = strength
+    self.tension = tension
+  }
+
+  /// The least and the most that a material may bear, in MPa.
+  public static let tensions: ClosedRange<Float> = 0.001...100_000
+  var isValid: Bool {
+    (0...10_000).contains(strength) && Self.tensions.contains(tension ?? 1) && (0...1).contains(gap ?? 0)
   }
 }
 
@@ -86,12 +100,14 @@ public struct RigidSettings: Codable, Equatable, Sendable {
   public var joints = [RigidJoint]()
   public var impulses = [RigidImpulse]()
   public var bond: RigidBond?
+  /// Whether each piece of its mesh is a body by itself, as every brick of an array is, and `mass` that of all of them together. Only there when it is so: whoever makes the bodies does it.
+  public var pieces: Bool?
   public init(mass: Float = 1) { (self.mass, rolling) = (mass, mass > 0 ? 0.01 : 0) }
 
   public func validate() throws {
     guard mass == 0 || (0.001...1e6).contains(mass), (0...4).contains(friction),
       (0...1).contains(restitution), (0...1).contains(rolling ?? 0),
-      bond.map({ mass > 0 && (0...10_000).contains($0.strength) }) ?? true,
+      bond.map({ mass > 0 && $0.isValid }) ?? true,
       length(velocity) <= 10000, length(angular) <= 1000, proxy != .plane || mass == 0,
       joints.allSatisfy({
         length($0.axis) > 1e-6 && length($0.axis) < 1e5 && length($0.anchor) < 1e5
@@ -333,7 +349,8 @@ struct RigidInput {
     let free = free.union(jointed(bodies, ids))
     var number = [UUID: Int](), all = [(group: UUID, strength: Float, members: [Int])]()
     for (i, b) in bodies.enumerated() {
-      guard let bond = b.settings.bond, b.settings.mass > 0, !free.contains(i) else { continue }
+      // With a tension they hold by ties, each by itself.
+      guard let bond = b.settings.bond, bond.tension == nil, b.settings.mass > 0, !free.contains(i) else { continue }
       if let k = number[bond.group] {
         all[k].members.append(i)
         // The weakest place breaks.

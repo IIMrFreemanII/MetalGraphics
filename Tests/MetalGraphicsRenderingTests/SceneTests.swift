@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsGeometry
 import MetalGraphicsMachines
 import MetalGraphicsPhysics
 import MetalGraphicsRendering
@@ -60,6 +61,50 @@ final class SceneTests: XCTestCase {
     XCTAssertNotEqual(try scene.digest(), digest)
     scene.bodies?.steps = 5
     XCTAssertThrowsError(try scene.save(to: file))
+  }
+
+  /// What came with version 21 says so, each by itself: an app from before would lose it or could not read it.
+  func testWhatPushesAndBreaksIsSavedWithTheScene() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    func version(_ change: (inout RenderScene) -> Void) throws -> Int? {
+      var box = SceneObject(shape: .cube), scene = RenderScene(objects: [])
+      box.physics = RigidSettings()
+      scene.objects = [box, SceneObject(shape: .cube), SceneObject(shape: .cube)]
+      scene.bodies = BodySettings()
+      change(&scene)
+      try scene.save(to: file)
+      XCTAssertEqual(try RenderScene.load(from: file), scene)
+      return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])["version"] as? Int
+    }
+    let group = UUID(), places = CopyPlaces(positions: [[1, 0, 0], [2, 0, 0]], turns: [[0, 0, 0, 1], [0, 0, 0, 1]])
+    XCTAssertEqual(try version { _ in }, 20)
+    XCTAssertEqual(try version { $0.objects[0].physics?.bond = RigidBond(group: group) }, 20)
+    XCTAssertEqual(try version { $0.objects[1].copies = [ObjectCopies(of: $0.objects[2].id, places: places)] }, 20)
+    XCTAssertEqual(try version { $0.objects[0].physics?.proxy = .exact }, 21)
+    XCTAssertEqual(try version { $0.objects[0].physics?.pieces = true }, 21)
+    XCTAssertEqual(try version { $0.objects[0].physics?.bond = RigidBond(group: group, tension: 0.3) }, 21)
+    func copies(_ scene: inout RenderScene) { scene.objects[1].copies = [ObjectCopies(of: scene.objects[0].id, places: places)] }
+    XCTAssertEqual(try version(copies), 21)
+    // Copies stand still in a scene from before, and it stays one.
+    XCTAssertEqual(try version { copies(&$0); $0.bodies = BodySettings(copies: nil) }, 20)
+    XCTAssertEqual(try version { copies(&$0); $0.bodies = nil }, 3)
+  }
+
+  /// What moves by itself can push others, but nothing pushes it, and no joint takes it: it is many bodies.
+  func testWhatMovesByItselfIsNothingLoose() throws {
+    var walker = SceneObject(shape: .cube), box = SceneObject(shape: .cube)
+    walker.rig = MotionRig(.crowd)
+    walker.physics = RigidSettings(mass: 0)
+    box.physics = RigidSettings()
+    XCTAssertNoThrow(try RenderScene(objects: [walker, box]).validate())
+    var loose = walker, joined = walker, onIt = box
+    loose.physics?.mass = 1
+    joined.physics?.joints = [RigidJoint(target: box.id, kind: .ball)]
+    onIt.physics?.joints = [RigidJoint(target: walker.id, kind: .ball)]
+    XCTAssertThrowsError(try RenderScene(objects: [loose, box]).validate())
+    XCTAssertThrowsError(try RenderScene(objects: [joined, box]).validate())
+    XCTAssertThrowsError(try RenderScene(objects: [walker, onIt]).validate())
   }
 
   func testPicksClosestTransformedPrimitive() {

@@ -187,6 +187,44 @@ final class BodyTieTests: XCTestCase {
     XCTAssertEqual(world.snapped, [:])
   }
 
+  /// A bond with a tension makes no group: its bodies go by themselves until somebody ties them, and with ties as one.
+  func testABondWithATensionLeavesThemToTies() throws {
+    let group = UUID(), two = Scenes.eight([0, 1, 0])[0...1].map { b in
+      var b = b
+      b.settings.bond = RigidBond(group: group, tension: 0.3)
+      return b
+    }
+    let loose = try world(two), tied = try world(two, ties: Scenes.ties(two, 0.3e6))
+    XCTAssertEqual(loose.count, 2)
+    XCTAssertEqual(loose.bonds, [])
+    XCTAssertFalse(try loose.body(0, at: 10).isHeld)
+    XCTAssertEqual(tied.bonds, [])
+    XCTAssertTrue(try tied.body(0, at: 10).isHeld)
+  }
+  /// What a bond and a body say of it is saved only when it is there, so that a scene from before is read and saved as it was.
+  func testSettingsAreSavedAsBefore() throws {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    let bond = RigidBond(group: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, strength: 3)
+    XCTAssertEqual(String(decoding: try encoder.encode(bond), as: UTF8.self), #"{"group":"00000000-0000-0000-0000-000000000001","strength":3}"#)
+    XCTAssertEqual(String(decoding: try encoder.encode(BodySettings(steps: 8, copies: nil)), as: UTF8.self), #"{"steps":8}"#)
+    XCTAssertNil(try JSONDecoder().decode(BodySettings.self, from: Data(#"{"steps":8}"#.utf8)).copies)
+    var settings = RigidSettings(mass: 2)
+    XCTAssertFalse(String(decoding: try encoder.encode(settings), as: UTF8.self).contains("pieces"))
+    settings.bond = RigidBond(group: UUID(), tension: 0.3)
+    settings.bond?.isFree = true
+    settings.bond?.gap = 0.02
+    settings.pieces = true
+    XCTAssertEqual(try JSONDecoder().decode(RigidSettings.self, from: encoder.encode(settings)), settings)
+    XCTAssertNoThrow(try settings.validate())
+    let wrong: [(inout RigidBond) -> Void] = [{ $0.tension = 0 }, { $0.tension = 1e6 }, { $0.tension = .nan }, { $0.gap = -1 }, { $0.gap = 2 }]
+    for change in wrong {
+      var other = settings
+      change(&other.bond!)
+      XCTAssertThrowsError(try other.validate())
+    }
+  }
+
   /// The GPU of others in the tests, which is this processor, takes a hundred times as long.
   private static var isSlow: Bool {
     #if METAL_STAND_IN

@@ -60,7 +60,7 @@ struct BodyInput {
   init(_ bodies: [RigidBody], ties: [BodyTie] = []) throws {
     // What a joint takes, or a group, no tie holds.
     let ids = Dictionary(bodies.enumerated().map { ($1.id, $0) }) { a, _ in a }
-    let free = ties.isEmpty ? [] : RigidInput.jointed(bodies, ids).union(bodies.indices.filter { bodies[$0].settings.bond != nil && bodies[$0].settings.mass > 0 })
+    let free = ties.isEmpty ? [] : RigidInput.jointed(bodies, ids).union(bodies.indices.filter { bodies[$0].settings.bond.map { $0.tension == nil } == true && bodies[$0].settings.mass > 0 })
     let knots = try ties.isEmpty ? [] : TieInput.knots(ties, bodies, free: free)
     let input = try RigidInput(bodies, most: Self.most, shares: true, room: knots.count / 2)
     let n = input.attributes.count, first = bodies.count
