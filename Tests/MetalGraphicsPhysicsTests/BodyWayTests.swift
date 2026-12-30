@@ -103,10 +103,15 @@ final class BodyWayTests: XCTestCase {
       if waits { known = max(known, tick); waited += 1 }
       return tick <= known ? [Scenes.opens(tick)] : nil
     }
-    XCTAssertEqual(try late.advance(to: 200, within: 0.05), 50)
+    // However slow the GPU is.
+    func gets(to far: Int) throws -> Int {
+      for _ in 0..<200 { let got = try late.advance(to: 200, within: 0.05); if got >= far { return got } }
+      return 0
+    }
+    XCTAssertEqual(try gets(to: 50), 50)
     XCTAssertEqual(try late.advance(to: 200, within: 0), 50)
     known = 90
-    XCTAssertEqual(try late.advance(to: 200, within: 2), 90)
+    XCTAssertEqual(try gets(to: 90), 90)
     XCTAssertEqual(waited, 0)
     XCTAssertEqual(try late.bits(at: 77), middle)
     XCTAssertEqual(try late.bits(at: 720), end)

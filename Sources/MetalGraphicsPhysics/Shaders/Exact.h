@@ -4,7 +4,8 @@
 //
 // What stands or moves by itself (MESH) begins with how many boxes and how many triangles it has, and whether its surface is closed; then come two rows for each box of its tree, four for
 // each triangle, and the lists of where edges lead from its corners. What is loose (FIELD) begins with how many places on its surface are looked at, in how many bunches of 32; then come how
-// its body is turned in it, where its grid begins with the side of a cell, how many places that has with how much a step of a distance is, the bunches, the places, and the distances.
+// its body is turned in it, where its grid begins with the side of a cell, how many places that has with how much a step of a distance is, the bunches, the places, lists of ways for those at
+// corners and edges, the distances, and which cells have a sharp edge in them or beside them.
 namespace bodies {
 constant uint WAYS=8;         // along how many ways a pair can push at most
 constant uint TOPS=9;         // the points that are kept for each of them: the deepest, and the farthest in eight directions
@@ -29,7 +30,8 @@ struct Meeting {
   float3 goes,spin;     // how far the first goes in the tick, as the second sees it where the first is, and how far it turns
   float3 falls;         // how much faster it falls at the end than the second, m/s
   float3 armA,armB;     // from what moves each to the middle of the first, along the axes of the world
-  float reachA,reachB,swing,dt;
+  float reachA,reachB,reach;   // how far they reach from their middles, and the smaller one of both
+  float swing,far,dt;          // how far the turning takes any place where they can meet, and how far any goes at all
 };
 // The first is the one with the simpler form, and planes come last.
 static inline uint rankOfKind(uint kind) { return kind==PLANE ? 9u : kind; }
@@ -47,7 +49,10 @@ static Meeting meetingOf(uint i,uint j,uint ki,uint kj,constant World& w,device 
   m.armB=s[i].xyz-s[m.cb].xyz;
   float3 wa=s[3*n+m.ca].xyz,wb=s[3*n+m.cb].xyz,v=s[2*n+m.ca].xyz+fallA+cross(wa,m.armA)-s[2*n+m.cb].xyz-fallB-cross(wb,m.armB);
   m.reachA=dims[n+i].w; m.reachB=dims[n+j].w;
-  m.swing=ki==BALL ? 0.0f : length(wa-wb)*m.reachA*m.dt;
+  m.reach=kj==PLANE ? m.reachA : min(m.reachA,m.reachB);
+  // Something small and loose is looked at from its own middle: seen from that of a floor it would go far whenever it turns.
+  bool isSmall=kj==FIELD && m.reachB<m.reachA;
+  m.swing=ki==BALL ? 0.0f : length(wa-wb)*(isSmall ? m.reachB : m.reachA)*m.dt;
   // A ball keeps the axes of the world: it is known by where it is pushed, however it is turned.
   m.into=ki==BALL ? float4(0,0,0,1) : s[n+i];
   float4 to=back(m.into);
@@ -56,6 +61,7 @@ static Meeting meetingOf(uint i,uint j,uint ki,uint kj,constant World& w,device 
   m.falls=turn(to,fallA-fallB);
   m.middle=turn(to,s[j].xyz-s[i].xyz);
   m.q=times(to,s[n+j]);
+  m.far=length(isSmall ? m.goes+cross(m.spin,m.middle) : m.goes)+m.swing;
   return m;
 }
 // Their forms. The places and the grid of what is loose lie in the axes of the thing, not in those around which it turns evenly: so do then those of the meeting.
@@ -77,37 +83,42 @@ static void shapesOf(thread Meeting& m,uint n,device const float4* s,device cons
 }
 
 // A way that the second pushes the first, and the points that lie farthest out: for it is by those that things stand. One that is half way between both, and how far these are apart there when
-// the tick begins.
+// the tick begins. The last number of the way is 1 where it is not certain: where the edges of two loose things meet both know the other only by blurred distances.
 struct Touch { float4 n,at[TOPS]; };
 struct Touches {
-  uint count;
+  uint count,vague;       // how many ways, and a bit for each that is not certain
   float3 n[WAYS];
-  float deep[WAYS];
+  float deep[WAYS];       // FAR while it has no points yet
   float4 best[2*WAYS];    // how far out those lie that are kept for the eight directions
   float4 at[WAYS*TOPS];
 };
+static inline void none(thread Touches& all) { all.count=0; all.vague=0; }
+static inline bool isVague(thread const Touches& all,uint g) { return (all.vague>>g&1)!=0; }
 // `same`: how much two ways have to be alike to count as one.
-static void put(thread Touches& all,float reach,float3 n,float4 x,float same) {
+static void put(thread Touches& all,thread const Meeting& m,float3 n,float4 x,float same,bool vague) {
   uint g=0;
   float most=-2;
-  for(uint k=0;k<all.count;k++) { float d=dot(all.n[k],n); if(d>most) { most=d; g=k; } }
+  for(uint k=0;k<all.count;k++) if(isVague(all,k)==vague) { float d=dot(all.n[k],n); if(d>most) { most=d; g=k; } }
   bool isNew=false;
   if(most<same) {
     isNew=all.count<WAYS;
     if(isNew) g=all.count++;
     else if(most<0.9f) {
-      // None is left: the one that touches the least gives way.
-      g=0;
-      for(uint k=1;k<WAYS;k++) if(all.deep[k]>all.deep[g]) g=k;
-      if(all.deep[g]<=x.w) return;
+      // None is left: one that is not certain gives way, or the one that touches the least.
+      uint least=WAYS;
+      for(uint k=0;k<WAYS;k++) if(isVague(all,k) && (least==WAYS || all.deep[k]>all.deep[least])) least=k;
+      if(least==WAYS && !vague) { least=0; for(uint k=1;k<WAYS;k++) if(all.deep[k]>all.deep[least]) least=k; }
+      if(least==WAYS || (isVague(all,least)==vague && all.deep[least]<=x.w)) return;
+      g=least;
       isNew=true;
     }
   }
-  if(isNew) all.n[g]=n;
+  if(isNew) { all.n[g]=n; all.vague=vague ? all.vague|1u<<g : all.vague&~(1u<<g); }
+  else isNew=all.deep[g]==FAR;
   float3 own=all.n[g],t=beside(own),u=cross(own,t);
   float a=dot(x.xyz,t),b=dot(x.xyz,u);
-  // What touches counts before what is only near: that has to lie farther out by up to half the size of the first.
-  float less=saturate(x.w/NEAR)*0.5f*reach;
+  // What touches counts before what is only near, and what comes to touch soon before what does later: that has to lie farther out by up to half the size of the first.
+  float less=saturate(x.w/max(NEAR,-dot(n,m.goes+cross(m.spin,x.xyz))))*0.5f*m.reach;
   float4 v=float4(a,0.70710678f*(a+b),b,0.70710678f*(b-a)),one=v-less,two=-v-less;
   uint from=g*TOPS;
   if(isNew) {
@@ -129,9 +140,21 @@ static void put(thread Touches& all,float reach,float3 n,float4 x,float same) {
   }
 }
 // Only what touches, or will within this tick.
-static void note(thread Touches& all,thread const Meeting& m,float3 n,float3 at,float gap,float same) {
+static void note(thread Touches& all,thread const Meeting& m,float3 n,float3 at,float gap,float same,bool vague) {
   if(gap>NEAR+max(0.0f,-dot(n,m.goes+cross(m.spin,at)))) return;
-  put(all,m.reachA,n,float4(at,gap),same);
+  put(all,m,n,float4(at,gap),same,vague);
+}
+// Whether a point that is not certain says no more than those that are: when it lies in the plane of one of those ways, among its points or beside them.
+static bool isKnown(thread const Touches& all,float3 n,float4 x,float cell,float apart) {
+  for(uint g=0;g<all.count;g++) {
+    if(isVague(all,g) || dot(all.n[g],n)<0.5f || x.w<all.deep[g]-0.35f*cell) continue;
+    float3 own=all.n[g],t=beside(own),u=cross(own,t);
+    if(abs(dot(own,x.xyz-all.at[g*TOPS].xyz))>1.5f*cell) continue;
+    float a=dot(x.xyz,t),b=dot(x.xyz,u),more=max(3*cell,1.5f*apart);
+    float4 v=float4(a,0.70710678f*(a+b),b,0.70710678f*(b-a));
+    if(!any(v>all.best[2*g]+more) && !any(-v>all.best[2*g+1]+more)) return true;
+  }
+  return false;
 }
 
 // Which points of a way count, four bits for each: `first` of them span the most, and the others up to `count` are the farthest from those: something that lies on five corners tips when one
@@ -196,6 +219,17 @@ static uint picked(thread const Touches& all,uint g,uint before,bool isRound,thr
   }
   for(uint k=0;k<count;k++) picks|=own[some[k]]<<4*k;
   return picks;
+}
+
+// Where a point of such a pair lies on the surfaces of both bodies, with 21 bits for each number: halves would not tell places apart on a floor.
+struct Places { uint2 a[4],b[4]; };
+static inline uint2 stored(float3 p,float reach) {
+  float3 x=clamp(p*(0.475f/reach)+0.5f,float3(0),float3(1))*2097151.0f+0.5f;
+  uint a=uint(x.x),b=uint(x.y),c=uint(x.z);
+  return uint2(a|b<<21,b>>11|c<<10);
+}
+static inline float3 placeOf(uint2 k,float reach) {
+  return (float3(float(k.x&0x1fffff),float(k.x>>21|(k.y&0x3ff)<<11),float(k.y>>10))/2097151.0f-0.5f)*(reach/0.475f);
 }
 
 // While a pair is shared out among threads its last two numbers say where its parts begin, and how many there are with what both are: the first kind, the second kind, and whether the second

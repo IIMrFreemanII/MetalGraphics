@@ -5,6 +5,11 @@ import simd
 
 @testable import MetalGraphicsPhysics
 
+private struct SIMD6: Hashable {
+  let a, b: V
+  init(_ a: V, _ b: V) { (self.a, self.b) = (a, b) }
+}
+
 /// How things with holes and hollows are kept for the shaders (docs/Physics.md ▸ Exact shapes).
 final class ExactShapeTests: XCTestCase {
   private func bits(_ row: R4) -> U4 { U4(row.x.bitPattern, row.y.bitPattern, row.z.bitPattern, row.w.bitPattern) }
@@ -113,7 +118,7 @@ final class ExactShapeTests: XCTestCase {
 
   /// The distances and places of what is loose, as the shaders read them.
   func testThePlaces() throws {
-    let form = Form.bowl(0.2, 0.03), shape = try ExactShape(loose: form.positions, form.indices), rows = shape.rows, head = bits(rows[0]), points = Int(head.x), bunches = Int(head.y)
+    let form = Form.bowl(0.2, 0.03), shape = try ExactShape(loose: form.positions, form.indices), rows = shape.rows, head = bits(rows[0]), points = Int(head.x), bunches = Int(head.y), lists = Int(head.z)
     XCTAssertEqual(points, 32 * bunches)
     XCTAssertEqual(points, shape.detail)
     XCTAssertGreaterThanOrEqual(points, 256)
@@ -128,13 +133,34 @@ final class ExactShapeTests: XCTestCase {
     XCTAssertEqual(cell, shape.cell)
     var seen = SIMD2<Int>.zero
     for k in stride(from: 0, to: count.x * count.y * count.z, by: 2003) {
-      let p = V(Float(k % count.x), Float(k / count.x % count.y), Float(k / count.x / count.y)), two = bits(rows[4 + bunches + points + k / 8])[k % 8 / 2]
+      let p = V(Float(k % count.x), Float(k / count.x % count.y), Float(k / count.x / count.y)), two = bits(rows[4 + bunches + points + lists + k / 8])[k % 8 / 2]
       let value = Float(Int16(bitPattern: UInt16(truncatingIfNeeded: k % 2 == 0 ? two : two >> 16))) * step
       let far = form.distance(origin + cell * p + shape.center)
       // Beside the surface to a twentieth of a cell. Farther away somewhat too long: whoever goes by them has to know how much.
       if abs(far) < 1.5 * cell { XCTAssertEqual(value, far, accuracy: 0.05 * cell); seen.x += 1 } else { XCTAssertTrue((0.99...1.055).contains(value / far), "\(value) for \(far)"); seen.y += 1 }
     }
     XCTAssertTrue(seen.x > 10 && seen.y > 100, "\(seen)")
+    // Each cell knows whether a sharp edge goes through it or through one beside it: here the two around the rim, and the two of the fine hole that turning it leaves around its axis.
+    var edges = [SIMD6: V](), sharp = [(V, V)]()
+    for t in stride(from: 0, to: form.indices.count, by: 3) {
+      let c = (0..<3).map { form.positions[Int(form.indices[t + $0])] - shape.center }, l = cross(c[1] - c[0], c[2] - c[0])
+      guard length(l) > 1e-9 else { continue }
+      for k in 0..<3 {
+        let (a, b) = (c[k], c[(k + 1) % 3])
+        if let other = edges[SIMD6(b, a)] { if dot(other, normalize(l)) < 0.9 { sharp.append((a, b)) } } else { edges[SIMD6(a, b)] = normalize(l) }
+      }
+    }
+    XCTAssertEqual(sharp.count, 4 * 48)
+    let first = 4 + bunches + points + lists + (count.x * count.y * count.z + 7) / 8
+    var known = SIMD2<Int>.zero
+    for k in stride(from: 0, to: count.x * count.y * count.z, by: 17) {
+      let p = SIMD3<Int>(k % count.x, k / count.x % count.y, k / count.x / count.y), middle = origin + cell * (V(Float(p.x), Float(p.y), Float(p.z)) + 0.5)
+      guard p.x < count.x - 1, p.y < count.y - 1, p.z < count.z - 1 else { continue }
+      let far = sharp.map { a, b in length(middle - a - (b - a) * simd_clamp(dot(middle - a, b - a) / dot(b - a, b - a), 0, 1)) }.min()! / cell
+      let isNear = bits(rows[first + k / 128])[k % 128 / 32] >> UInt32(k % 32) & 1 == 1
+      if far < 0.5 { XCTAssertTrue(isNear, "\(p) is \(far) cells from a sharp edge."); known.x += 1 } else if far > 3.2 { XCTAssertFalse(isNear, "\(p) is \(far) cells from a sharp edge."); known.y += 1 }
+    }
+    XCTAssertTrue(known.x > 20 && known.y > 100, "\(known)")
     // Sharp corners are among them.
     let box = Form.box([0.3, 0.1, 0.2]), exact = try ExactShape(loose: box.positions, box.indices), many = Int(bits(exact.rows[0]).x), begin = 4 + many / 32
     for c in box.positions { XCTAssertTrue((0..<many).contains { distance(V(exact.rows[begin + $0].x, exact.rows[begin + $0].y, exact.rows[begin + $0].z), c) < 1e-5 }) }

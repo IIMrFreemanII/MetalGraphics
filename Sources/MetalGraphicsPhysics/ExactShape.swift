@@ -16,6 +16,8 @@ public final class ExactShape: Hashable, Sendable {
   public let detail: Int
   /// The side of a cell of the grid of what is loose, in metres. Parts thinner than two of them can slip through each other.
   public let cell: Float
+  /// About how far the places on its surface lie from each other that are looked at. 0 for what stands.
+  let apart: Float
   /// Half of the box around it in the axes of the body, and the farthest that it reaches from its middle.
   let half: R3, reach: Float
   /// What it has against being turned around the axes of the body, for each kilogram.
@@ -36,7 +38,7 @@ public final class ExactShape: Hashable, Sendable {
     }
     guard indices.count / 3 <= Self.mostTriangles else { throw SimulationError("That has more than \(Self.mostTriangles) triangles.") }
     let mesh = try ExactTriangles(Welded(positions, indices))
-    (isLoose, center, turn, cell) = (false, mesh.center, simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), 0)
+    (isLoose, center, turn, cell, apart) = (false, mesh.center, simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), 0, 0)
     (detail, half, reach, inertia, rows) = (mesh.count, mesh.half, mesh.reach, .one, mesh.rows)
     mark = Self.mark(rows)
   }
@@ -48,7 +50,7 @@ public final class ExactShape: Hashable, Sendable {
     guard all(low .<= high), length(low) < 10_000, length(high) < 10_000 else { throw SimulationError("That is no solid thing.") }
     let field = try SolidField(positions: positions, indices: indices, cell: cell ?? (high - low).max() / 80, most: Self.mostPlaces)
     let mass = Self.weigh(field), places = try ExactPlaces(Welded(positions, indices), field)
-    (isLoose, center, turn, inertia, self.cell) = (true, mass.center, mass.turn, mass.inertia, field.cell)
+    (isLoose, center, turn, inertia, self.cell, apart) = (true, mass.center, mass.turn, mass.inertia, field.cell, places.apart)
     let into = mass.turn.inverse
     var half = R3.zero, reach: Float = 0
     for i in indices {
@@ -104,15 +106,17 @@ public final class ExactShape: Hashable, Sendable {
     return (R3(center), simd_quatf(ix: Float(q.imag.x), iy: Float(q.imag.y), iz: Float(q.imag.z), r: Float(q.real)).normalized, R3(simd_max(sizes, D3(repeating: 1e-14))))
   }
 
-  /// For what is loose: how many places on the surface and how many bunches of 32 of them there are; how the points lie in the axes of the body; where the grid begins and its cell; how
-  /// many places it has and how much one of its steps is; the bunches, each with its middle and how far it reaches; the places, each with the way that the surface looks there; and the grid,
-  /// eight distances of 16 bits in a row.
+  /// For what is loose: how many places on the surface, how many bunches of 32 of them and how many lists of ways there are, and how far these places lie from each other; how the points lie
+  /// in the axes of the body; where the grid begins and its cell; how many places it has and how much one of its steps is; the bunches, each with its middle and how far it reaches; the
+  /// places, each with the way that the surface looks there, or 65,536 times the number of its list; the lists, four ways in a row; the grid, eight distances of 16 bits in a row; and a bit for
+  /// each of its cells that has a sharp edge in it or beside it.
   private static func rows(_ field: SolidField, _ places: ExactPlaces, _ way: R3, _ turn: simd_quatf) -> [R4] {
-    var rows = [R4(bits: U4(UInt32(places.points.count), UInt32(places.bunches.count), 0, 0)), turn.vector, R4(field.origin, field.cell)]
+    var rows = [R4(bits: U4(UInt32(places.points.count), UInt32(places.bunches.count), UInt32(places.lists.count), places.apart.bitPattern)), turn.vector, R4(field.origin, field.cell)]
     let most = field.distances.reduce(Float(1e-9)) { max($0, abs($1)) }, step = most / 32767
     rows.append(R4(bits: U4(UInt32(field.count.x), UInt32(field.count.y), UInt32(field.count.z), step.bitPattern)))
     rows += places.bunches.map { $0 + R4(way, 0) }
     rows += places.points.map { R4($0.place + way, Float(bitPattern: $0.look)) }
+    rows += places.lists
     let all = field.distances
     rows.reserveCapacity(rows.count + all.count / 8 + 1)
     for k in stride(from: 0, to: all.count, by: 8) {
@@ -123,7 +127,7 @@ public final class ExactShape: Hashable, Sendable {
       }
       rows.append(R4(bits: four))
     }
-    return rows
+    return rows + stride(from: 0, to: places.creased.count, by: 4).map { k in R4(bits: U4(places.creased[k], places.creased[k + 1], places.creased[k + 2], places.creased[k + 3])) }
   }
 }
 
@@ -325,12 +329,19 @@ struct ExactTriangles {
 
 /// Places on the surface of something loose, its sharp corners and edges before all others, in bunches of 32 that lie together.
 struct ExactPlaces {
-  /// The way that the surface looks there, or 0 at a corner or an edge, where it looks more than one way.
+  /// The way that the surface looks there. At a corner or an edge, where it looks more than one way, that is 65,536 times the number of a list: the lower half of a way is never 0.
   struct Point { var place: R3, look: UInt32 }
   /// 32 for each bunch.
   let points: [Point]
   /// The middle of each bunch, and how far it reaches.
   let bunches: [R4]
+  /// Four ways each, along which the surface goes on from there: to both sides of an edge and along it, or along the edges that meet in a corner. By those it can only push along ways that lead
+  /// along none of them.
+  let lists: [R4]
+  /// About how far they lie from each other.
+  let apart: Float
+  /// A bit for each cell of the grid that has a sharp edge in it or beside it. Between places that belong to both of its sides distances are blurred, and with them the way out.
+  let creased: [UInt32]
 
   init(_ all: Welded, _ field: SolidField) throws {
     let area = all.areas.reduce(0, +)
@@ -339,26 +350,50 @@ struct ExactPlaces {
     let wanted = min(max(Int(area / (4 * field.cell * field.cell)), 256), 2048) / 32 * 32, apart = (area / Float(wanted)).squareRoot()
 
     // Edges where it stands out by more than 20 degrees, and corners where such edges end, or turn.
-    var sharp = [(Int32, Int32)](), ways = [Int32: [R3]]()
+    struct Found { var place: R3, look: UInt32 = 0, list = -1 }
+    var sharp = [(Int32, Int32)](), ways = [Int32: [R3]](), lists = [R4](), creased = [UInt32](repeating: 0, count: (field.distances.count + 127) / 128 * 4)
     for (t, v) in all.triangles.enumerated() {
       for k in 0..<3 {
         let (a, b) = (v[k], v[(k + 1) % 3])
-        guard a < b, let look = all.across(t, k)?.look, dot(all.looks[t], look) < 0.94, dot(look, all.beside(t, k)) > 0 else { continue }
+        guard a < b, let look = all.across(t, k)?.look, dot(all.looks[t], look) < 0.94 else { continue }
+        let from = (all.places[Int(a)] - field.origin) / field.cell, way = (all.places[Int(b)] - field.origin) / field.cell - from, steps = Int(2 * length(way)) + 1
+        for i in 0...steps {
+          let at = SIMD3<Int>((from + way * (Float(i) / Float(steps))).rounded(.down)), low = simd_max(at &- 1, .zero), high = simd_min(at &+ 1, field.count &- 2)
+          for z in low.z...high.z { for y in low.y...high.y { for x in low.x...high.x { let n = field.index(x, y, z); creased[n >> 5] |= 1 << UInt32(n & 31) } } }
+        }
+        // It only stands out, and pushes, where it is no hollow.
+        guard dot(look, all.beside(t, k)) > 0 else { continue }
         let e = normalize(all.places[Int(b)] - all.places[Int(a)])
         sharp.append((a, b))
+        // Into the triangle, and into its neighbour.
+        lists.append(R4(bits: U4(packed(e), packed(-e), packed(cross(all.looks[t], e)), packed(cross(e, look)))))
         ways[a, default: []].append(e)
         ways[b, default: []].append(-e)
       }
     }
-    var first = [Point]()
-    for (v, out) in ways.sorted(by: { $0.key < $1.key }) where out.count != 2 || dot(out[0], out[1]) > -0.94 { first.append(Point(place: all.places[Int(v)], look: 0)) }
-    var second = [Point]()
-    for (a, b) in sharp {
+    var first = [Found]()
+    for (v, out) in ways.sorted(by: { $0.key < $1.key }) where out.count != 2 || dot(out[0], out[1]) > -0.94 {
+      // Of many ways those four that lie farthest from each other, the sharp edges before all others.
+      var four = [R3](), left = out
+      for more in [out, all.ways(from: Int(v))] {
+        left = more
+        while four.count < 4 {
+          let far = left.map { w in four.reduce(Float(-1)) { max($0, dot($1, w)) } }
+          guard let k = far.indices.min(by: { far[$0] < far[$1] }), far[k] < 0.94 else { break }
+          four.append(left.remove(at: k))
+        }
+      }
+      while four.count < 4 { four.append(four[0]) }
+      first.append(Found(place: all.places[Int(v)], list: lists.count))
+      lists.append(R4(bits: U4(packed(four[0]), packed(four[1]), packed(four[2]), packed(four[3]))))
+    }
+    var second = [Found]()
+    for (n, (a, b)) in sharp.enumerated() {
       let p = all.places[Int(a)], q = all.places[Int(b)], many = max(1, Int((distance(p, q) / apart).rounded()))
-      for i in 0...many { second.append(Point(place: p + (q - p) * (Float(i) / Float(many)), look: 0)) }
+      for i in 0...many { second.append(Found(place: p + (q - p) * (Float(i) / Float(many)), list: n)) }
     }
     // Then all over it, by a row of numbers that fills a square evenly.
-    var third = [Point](), sum: Float = 0, u: Double = 0.5, v: Double = 0.5
+    var third = [Found](), sum: Float = 0, u: Double = 0.5, v: Double = 0.5
     let each = area / Float(6 * wanted)
     for (t, corner) in all.triangles.enumerated() {
       sum += all.areas[t]
@@ -367,13 +402,13 @@ struct ExactPlaces {
         sum -= each
         (u, v) = ((u + 0.7548776662466927).truncatingRemainder(dividingBy: 1), (v + 0.5698402909980532).truncatingRemainder(dividingBy: 1))
         let (x, y) = u + v > 1 ? (1 - u, 1 - v) : (u, v)
-        third.append(Point(place: a + (b - a) * Float(x) + (c - a) * Float(y), look: look))
+        third.append(Found(place: a + (b - a) * Float(x) + (c - a) * Float(y), look: look))
       }
     }
 
     // Of each of them those that lie farthest from all that were taken before.
-    var taken = [Point]()
-    func take(_ from: [Point], _ most: Int, _ least: Float) {
+    var taken = [Found]()
+    func take(_ from: [Found], _ most: Int, _ least: Float) {
       guard !from.isEmpty, taken.count < most else { return }
       var far = from.map { p in taken.reduce(Float.infinity) { min($0, distance_squared($1.place, p.place)) } }
       while taken.count < most {
@@ -389,6 +424,14 @@ struct ExactPlaces {
     take(second, wanted * 3 / 4, 0.7 * apart)
     take(third, wanted, 0)
     while taken.count % 32 != 0 { taken.append(taken[taken.count % 32]) }
+    // Only the lists that are left.
+    var numbers = [Int: UInt32](), kept = [R4]()
+    let chosen = taken.map { p -> Point in
+      guard p.list >= 0 else { return Point(place: p.place, look: p.look) }
+      if numbers[p.list] == nil { numbers[p.list] = UInt32(kept.count); kept.append(lists[p.list]) }
+      return Point(place: p.place, look: numbers[p.list]! << 16)
+    }
+    (self.lists, self.apart, self.creased) = (kept, apart, creased)
 
     // Bunches: cut in two along the longest side until 32 are left.
     var bunches = [R4](), points = [Point]()
@@ -407,7 +450,7 @@ struct ExactPlaces {
       split(Array(sorted[..<middle]))
       split(Array(sorted[middle...]))
     }
-    split(taken)
+    split(chosen)
     (self.points, self.bunches) = (points, bunches)
   }
 }

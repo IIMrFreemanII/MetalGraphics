@@ -48,6 +48,10 @@ struct Form {
     for k in (0...steps).reversed() { let a = 0.5 * .pi * Float(k) / Float(steps); line.append([inside * max(sin(a), 1e-4), inside - inside * cos(a)]) }
     return turned(line, around)
   }
+  /// A cup that stands on 0: as wide as `foot` around its axis at the bottom and as `rim` at the top, on the outside.
+  static func cup(_ foot: Float, _ rim: Float, _ high: Float, _ wall: Float, _ around: Int = 48) -> Form {
+    turned([[1e-4, 0], [foot, 0], [rim, high], [rim - wall, high], [foot - wall, wall], [1e-4, wall]], around)
+  }
   /// A sheet over x and z, open at its edges.
   static func sheet(_ size: Float, _ many: Int, _ height: (Float, Float) -> Float = { _, _ in 0 }) -> Form {
     var f = Form()

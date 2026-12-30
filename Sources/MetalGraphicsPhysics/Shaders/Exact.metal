@@ -133,7 +133,7 @@ static void roundOnFace(thread const Meeting& m,thread Face& f,thread Touches& a
   if(part.x<=part.y) for(uint k=0;k<m.a.points;k++) {
     float3 x=P+D*(k ? part.y : part.x);
     float h=dot(f.n,x-f.v[0]);
-    note(all,m,f.n,x-f.n*(0.5f*(h+r)),h-r-dot(f.n,m.goes)*time,FLAT);
+    note(all,m,f.n,x-f.n*(0.5f*(h+r)),h-r-dot(f.n,m.goes)*time,FLAT,false);
   }
   for(uint e=0;e<3;e++) {
     // Where it goes on flat, or into a hollow, the neighbour does it.
@@ -145,7 +145,7 @@ static void roundOnFace(thread const Meeting& m,thread Face& f,thread Touches& a
     if(l<1e-6f) continue;
     float3 n=d/l;
     if(t.y<=0 ? !cornerPushes(m,f,e,n,0.005f) : t.y>=1 ? !cornerPushes(m,f,(e+1)%3,n,0.005f) : !edgePushes(f,e,n,0.005f)) continue;
-    note(all,m,n,y+n*(0.5f*(l-r)),l-r-dot(n,m.goes)*time,FLAT);
+    note(all,m,n,y+n*(0.5f*(l-r)),l-r-dot(n,m.goes)*time,FLAT,false);
   }
 }
 
@@ -227,12 +227,14 @@ static void flatOnFace(thread const Meeting& m,thread Face& f,thread Touches& al
     float h=dot(f.n,c-f.v[0])/steep;
     if(h>most || !isOver(f,c-n*h)) continue;
     if(h<-NEAR && through(m.a,c,n).y<-h-1e-4f) continue;
-    note(all,m,n,c-n*(0.5f*h),h-moved_,ALIKE);
+    // One at its back only comes there when all of it has gone through.
+    if(h>NEAR && through(m.a,c,n).x<-NEAR) continue;
+    note(all,m,n,c-n*(0.5f*h),h-moved_,ALIKE,false);
   }
   // those of the triangle under it,
   for(uint i=0;i<3;i++) {
     float2 h=through(m.a,f.v[i],n);
-    if(h.x<=h.y && h.x<=most && h.y>=-1e-4f) note(all,m,n,f.v[i]+n*(0.5f*h.x),h.x-moved_,ALIKE);
+    if(h.x<=h.y && h.x<=most && h.y>=-1e-4f) note(all,m,n,f.v[i]+n*(0.5f*h.x),h.x-moved_,ALIKE,false);
   }
   // and where the edges of both cross.
   float3 c=(f.v[0]+f.v[1]+f.v[2])/3;
@@ -255,7 +257,7 @@ static void flatOnFace(thread const Meeting& m,thread Face& f,thread Touches& al
       float h=dot(n,own-other);
       if(h>most) continue;
       if(h<-NEAR) { float2 in=through(m.a,other,n); if(in.x>in.y || in.x>1e-4f || in.y<0) continue; }
-      note(all,m,n,0.5f*(own+other),h-moved_,ALIKE);
+      note(all,m,n,0.5f*(own+other),h-moved_,ALIKE,false);
     }
   }
 }
@@ -266,7 +268,8 @@ static void flatOnFace(thread const Meeting& m,thread Face& f,thread Touches& al
 static float4 inField(device const float4* g,float3 p) {
   float4 o=g[2];
   uint4 n=as_type<uint4>(g[3]);
-  uint first=4+as_type<uint>(g[0].x)+as_type<uint>(g[0].y);
+  uint4 all=as_type<uint4>(g[0]);
+  uint first=4+all.x+all.y+all.z;
   float3 at=(p-o.xyz)/o.w,near=clamp(at,float3(0),float3(float(n.x),float(n.y),float(n.z))-1.0f);
   uint3 low=min(uint3(near),uint3(n.x,n.y,n.z)-2u);
   float3 f=near-float3(low);
@@ -321,51 +324,207 @@ static float4 followed(thread const Shape& b,float3 p,float3 goes,float r,thread
   }
   return float4(d.xyz,time);
 }
-// What a place on the surface of x says about y, whose distances are looked at. `look`: the way that the surface of x looks there, or 0 at its edges. `first`: whether x is the first of both.
-static void place(thread const Meeting& m,thread const Shape& y,float4 q,float3 middle,float3 p,float r,float3 look,bool first,thread Touches& all) {
+constant float TILT=0.26f;     // the sine of 15 degrees: two surfaces that are turned against each other by more do not lie on each other
+// Whether a sharp edge is so near that distances are blurred there, and with them the way out.
+static bool isBlurred(thread const Shape& y,float3 p) {
+  if(y.kind!=FIELD) return false;
+  device const float4* g=y.data;
+  uint4 all=as_type<uint4>(g[0]),n=as_type<uint4>(g[3]);
+  uint3 low=min(uint3(clamp((p-g[2].xyz)/g[2].w,float3(0),float3(float(n.x),float(n.y),float(n.z))-1.0f)),uint3(n.x,n.y,n.z)-2u);
+  uint i=low.x+n.x*(low.y+n.y*low.z);
+  return (as_type<uint4>(g[4+all.x+all.y+all.z+(n.x*n.y*n.z+7)/8+(i>>7)])[i>>5&3]>>(i&31)&1)!=0;
+}
+// Where places on several sides are equally near the way out is shorter than 1, and says little.
+static bool isBetween(float size) { return abs(size-1)>0.07f; }
+// Whether something can be touched along d, at a place from which its surface goes on along four ways: not when d leads along one of them. Where d is not certain it is led back to one that it
+// can: for an edge that crosses another one that is the way between both.
+static bool canTouch(float3 a,float3 b,float3 c,float3 e,bool vague,thread float3& d) {
+  float3 l=d;
+  float most=vague ? 0.001f : TILT;
+  bool can=true;
+  for(uint k=0;k<3;k++) {
+    float x=dot(l,a); if(x>most) { l-=a*x; can=false; }
+    x=dot(l,b); if(x>most) { l-=b*x; can=false; }
+    x=dot(l,c); if(x>most) { l-=c*x; can=false; }
+    x=dot(l,e); if(x>most) { l-=e*x; can=false; }
+    if(can || !vague) return can;
+  }
+  float size=length(l);
+  if(size<0.5f) return false;
+  d=l/size;
+  return true;
+}
+// The same for a place on the surface of something loose. Where that is smooth only what lies flat on it touches it there.
+static bool canTouch(device const float4* g,uint look,bool vague,thread float3& d) {
+  if((look&0xffff)==0) {
+    uint4 l=as_type<uint4>(g[4+as_type<uint>(g[0].x)+as_type<uint>(g[0].y)+(look>>16)]);
+    return canTouch(opened(l.x),opened(l.y),opened(l.z),opened(l.w),vague,d);
+  }
+  float3 l=opened(look);
+  float c=dot(l,d);
+  if(!vague) return c>0.966f;
+  d=l;
+  return c>0.6f;
+}
+
+// What a place on the surface of x says about y, whose distances are looked at: how far it is when the tick begins, along which way out of y, how long that way is there, and where in y it
+// comes to. All that the two sides have in common is here.
+struct Found { float3 n; float gap,size; float3 at; };
+static bool look(thread const Meeting& m,thread const Shape& y,float4 q,float3 middle,float3 p,float r,bool first,thread Found& f) {
   // From the axes of x into those of y; and how it goes there. What the first does as the second sees it is the other way round for the second.
   float3 at=turn(q,p)+middle,own=first ? p : at,by=m.goes+cross(m.spin,own),goes=first ? turn(q,by) : -by;
   float gap;
   float4 d=followed(y,at,goes,r,gap);
-  float size=length(d.xyz);
-  if(gap>2*NEAR+m.swing || size<0.6f) return;
-  float3 n=d.xyz/size;
-  // Two faces that do not look at each other do not touch: an edge of one of them does.
-  if(any(look!=0) && dot(turn(q,look),n)>-0.6f) return;
-  float before=gap-dot(n,goes)*d.w;
-  if(first) { float3 l=turn(back(q),n); note(all,m,l,p-l*(r+0.5f*before),before,ALIKE); }
-  else note(all,m,-n,at-n*(0.5f*before),before,ALIKE);
+  f.size=length(d.xyz);
+  if(gap>2*NEAR+m.swing || f.size<0.3f) return false;
+  f.n=d.xyz/f.size;
+  f.at=at+goes*d.w;
+  f.gap=gap-dot(f.n,goes)*d.w;
+  return true;
+}
+static void leave(thread const Meeting& m,float4 q,float3 middle,float3 p,float r,bool first,thread const Found& f,bool vague,thread Touches& all) {
+  if(first) { float3 l=turn(back(q),f.n); note(all,m,l,p-l*(r+0.5f*f.gap),f.gap,ALIKE,vague); }
+  else note(all,m,-f.n,turn(q,p)+middle-f.n*(0.5f*f.gap),f.gap,ALIKE,vague);
 }
 // Whether any of a bunch of places on the surface of x, which is loose, can be near y; and all of them.
 static bool isNear(thread const Meeting& m,thread const Shape& x,thread const Shape& y,float4 q,float3 middle,uint bunch) {
   float4 c=x.data[4+bunch];
-  return away(y,turn(q,c.xyz)+middle).w<=c.w+NEAR+m.swing+length(m.goes);
+  return away(y,turn(q,c.xyz)+middle).w<=c.w+NEAR+m.far;
 }
 static void shell(thread const Meeting& m,thread const Shape& x,thread const Shape& y,float4 q,float3 middle,uint bunch,bool first,thread Touches& all) {
-  uint at=4+as_type<uint>(x.data[0].y)+32*bunch;
+  uint4 n=as_type<uint4>(x.data[0]);
+  uint at=4+n.y+32*bunch;
+  // Where both are smooth the places of the one that has them closer together do.
+  bool isSparse=y.kind==FIELD && as_type<float>(n.w)>1.25f*as_type<float>(y.data[0].w);
   for(uint k=0;k<32;k++) {
     float4 p=x.data[at+k];
     uint l=as_type<uint>(p.w);
-    place(m,y,q,middle,p.xyz,0,l==0 ? float3(0) : opened(l),first,all);
+    if(isSparse && (l&0xffff)!=0) continue;
+    Found f;
+    if(!look(m,y,q,middle,p.xyz,0,first,f)) continue;
+    bool vague=isBlurred(y,f.at);
+    float3 d=-turn(back(q),f.n);
+    if(!canTouch(x.data,l,vague,d)) continue;
+    f.n=-turn(q,d);
+    leave(m,q,middle,p.xyz,0,first,f,vague,all);
+  }
+}
+// Places on the surface of the second, which is loose, at a flat one. The way to its nearest side would be the wrong one as soon as such a place is more than half way through a plate. So each of
+// its sides is looked at by itself: that by which the place comes in, or when it is inside the nearest one of those that it can lie on. Of two walls that are through each other that has to be
+// the shorter way out: it is as long as nothing else when the place, and the one above it on that side, are together more within the other wall than outside of it.
+static void onSides(thread const Meeting& m,uint bunch,thread Touches& all) {
+  uint4 n=as_type<uint4>(m.b.data[0]);
+  uint first=4+n.y+32*bunch;
+  float4 to=back(m.q);
+  float more=NEAR+m.swing;
+  for(uint k=0;k<32;k++) {
+    float4 p=m.b.data[first+k];
+    float3 at=turn(m.q,p.xyz)+m.middle,goes=-m.goes-cross(m.spin,at);
+    float out=-FAR,time=-1,till=1;
+    uint enters=NONE;
+    for(uint i=0;i<m.a.faces;i++) {
+      float4 l=plane(m.a,i);
+      float h=dot(l.xyz,at)-l.w,closing=-dot(l.xyz,goes);
+      out=max(out,h);
+      if(h>0) { float t=closing>1e-9f ? h/closing : FAR; if(t>time) { time=t; enters=i; } }
+      else if(closing<0) till=min(till,h/closing);
+    }
+    if(out>more+length(goes)) continue;
+    uint l=as_type<uint>(p.w);
+    if(out>0 && time>till) {
+      // It goes by. Where it is near it may touch an edge.
+      Found f;
+      if(!look(m,m.a,m.q,m.middle,p.xyz,0,false,f)) continue;
+      float3 d=-turn(to,f.n);
+      if(!canTouch(m.b.data,l,false,d)) continue;
+      f.n=-turn(m.q,d);
+      leave(m,m.q,m.middle,p.xyz,0,false,f,false,all);
+      continue;
+    }
+    float4 side=float4(0,0,0,-FAR);
+    for(uint i=0;i<m.a.faces;i++) {
+      if(out>0 && i!=enters) continue;
+      float4 f=plane(m.a,i);
+      float h=dot(f.xyz,at)-f.w;
+      if(h<=side.w) continue;
+      float3 d=-turn(to,f.xyz);
+      if(canTouch(m.b.data,l,false,d)) side=float4(f.xyz,h);
+    }
+    if(side.w==-FAR) continue;
+    if(side.w<-NEAR && inField(m.b.data,turn(to,at-side.xyz*side.w-m.middle)).w+out>0) continue;
+    note(all,m,-side.xyz,at-side.xyz*(0.5f*side.w),side.w,ALIKE,false);
+  }
+}
+// A ball or a capsule, which is the first, over places on the surface of the second. Where that is smooth it lies on the plane that touches it there: a place beside the one on which the ball
+// stands would push it sideways.
+static void roundOver(thread const Meeting& m,uint bunch,thread Touches& all) {
+  uint4 n=as_type<uint4>(m.b.data[0]);
+  uint at=4+n.y+32*bunch;
+  float wide=0.75f*as_type<float>(n.w),half_=m.a.kind==CAPSULE ? m.a.size.y : 0.0f,r=m.a.r;
+  float4 to=back(m.q);
+  for(uint k=0;k<32;k++) {
+    float4 p=m.b.data[at+k];
+    uint l=as_type<uint>(p.w);
+    if((l&0xffff)==0) {
+      Found f;
+      if(!look(m,m.a,m.q,m.middle,p.xyz,0,false,f)) continue;
+      float3 d=-turn(to,f.n);
+      if(canTouch(m.b.data,l,false,d)) leave(m,m.q,m.middle,p.xyz,0,false,f,false,all);
+      continue;
+    }
+    float3 L=turn(m.q,opened(l)),place_=turn(m.q,p.xyz)+m.middle;
+    // Which place on its line is over that one, or its lower end when it stands upright.
+    float3 c=0,flat_=float3(0,1,0)-L*L.y;
+    float wide2=dot(flat_,flat_);
+    if(half_>0) c.y=wide2>1e-4f ? clamp(dot(place_,flat_)/wide2,-half_,half_) : L.y>0 ? -half_ : half_;
+    float3 goes=m.goes+cross(m.spin,c);
+    float h=dot(L,c-place_)-r,closing=-dot(L,goes),time=0;
+    if(h<-r) continue;
+    if(h>NEAR) { if(closing<=0 ? h>2*NEAR+m.swing : h>closing+NEAR+m.swing) continue; if(closing>0) time=min(1.0f,h/closing); }
+    float3 side=c+goes*time-place_;
+    side-=L*dot(L,side);
+    if(dot(side,side)>wide*wide) continue;
+    // What is nearest to its line is said by the distances there: only what these do not tell counts here, such as the wall of a cup beside its bottom.
+    float4 d=inField(m.b.data,turn(to,c+goes*time-m.middle));
+    if(!isBetween(length(d.xyz)) && dot(d.xyz,opened(l))>0.9f) continue;
+    note(all,m,L,c-L*(r+0.5f*h),h,FLAT,false);
   }
 }
 // The corners and edges of a flat one, or the line of a round one, in the distances of the second.
 static void tips(thread const Meeting& m,thread Touches& all) {
   float4 q=back(m.q);
   float3 middle=-turn(q,m.middle);
-  float cell=m.b.data[2].w,most=NEAR+m.swing+length(m.goes);
+  float cell=m.b.data[2].w,most=NEAR+m.far;
+  Found f;
   if(m.a.kind<BOX) {
     uint many=m.a.kind==BALL ? 1 : clamp(int(m.a.size.y/cell),2,16);
-    for(uint k=0;k<many;k++) place(m,m.b,q,middle,float3(0,many<2 ? 0.0f : m.a.size.y*(2*float(k)/float(many-1)-1),0),m.a.r,float3(0),true,all);
+    for(uint k=0;k<many;k++) {
+      float3 p=float3(0,many<2 ? 0.0f : m.a.size.y*(2*float(k)/float(many-1)-1),0);
+      if(look(m,m.b,q,middle,p,m.a.r,true,f) && !isBetween(f.size)) leave(m,q,middle,p,m.a.r,true,f,false,all);
+    }
     return;
   }
   for(uint i=0;i<m.a.edges;i++) {
     uint4 g=edge(m.a,i);
     float3 p=corner(m.a,g.x),D=corner(m.a,g.y)-p;
     float l=length(D);
-    if(inField(m.b.data,turn(q,p+0.5f*D)+middle).w>0.5f*l+most) continue;
-    uint many=uint(clamp(int(0.5f*l/cell)+2,2,32));
-    for(uint k=0;k<many;k++) place(m,m.b,q,middle,p+D*(float(k)/float(many-1)),0,float3(0),true,all);
+    // Only what is near of a long edge.
+    float beside_=dot(m.middle-p,D)/(l*l),reach=(m.reachB+most)/l,from=max(0.0f,beside_-reach),till=min(1.0f,beside_+reach);
+    if(from>till || inField(m.b.data,turn(q,p+0.5f*(from+till)*D)+middle).w>0.5f*(till-from)*l+most) continue;
+    float3 A=plane(m.a,g.z).xyz,B=plane(m.a,g.w).xyz,e=D/l;
+    float c=dot(A,B);
+    float3 intoA=normalize(A*c-B),intoB=normalize(B*c-A);
+    uint many=uint(clamp(int(0.5f*(till-from)*l/cell)+2,2,32));
+    for(uint k=0;k<many;k++) {
+      float3 x=p+D*(from+(till-from)*float(k)/float(many-1));
+      if(!look(m,m.b,q,middle,x,0,true,f)) continue;
+      bool vague=isBlurred(m.b,f.at);
+      float3 d=-turn(m.q,f.n);
+      // At its ends it goes on along the edge to one side only.
+      if(!canTouch(k+1<many || till<1 ? e : float3(0),k>0 || from>0 ? -e : float3(0),intoA,intoB,vague,d)) continue;
+      f.n=-turn(q,d);
+      leave(m,q,middle,x,0,true,f,vague,all);
+    }
   }
 }
 
@@ -399,6 +558,7 @@ constant uint LOAD=8;      // how many boxes of a tree, or bunches of places tim
 constant uint MOST=512;    // the most parts of a pair: with more each gets larger
 constant uint FEW=8;       // so many are remembered while they are counted
 constant uint MANY=128;    // of a large tree about so many parts are made
+constant float LARGE=0.8f; // how far something loose goes before it is looked at anew, in parts of how far it reaches
 
 // What can be shared out: the boxes of the tree of the second, or the bunches of the first, then those of the second or, when that is all it takes, the corners and edges of the first.
 struct Shares { uint all,bunches; bool isTree; };
@@ -424,6 +584,16 @@ static uint loadAt(thread const Meeting& m,thread const Shares& all,thread const
   if(at<all.bunches) return isNear(m,m.a,m.b,to,-turn(to,m.middle),at) ? 2u : 0u;
   if(m.b.kind==FIELD && at-all.bunches<as_type<uint>(m.b.data[0].y)) return isNear(m,m.b,m.a,m.q,m.middle,at-all.bunches) ? 2u : 0u;
   return limit;
+}
+// Two that touch are pushed apart where they would have come to by themselves. A ring that comes down on its edge turns so much by that hit that other parts of it get there within the same
+// tick, which nobody has looked at. So where something loose and thin goes farther in a tick than it is large, and what it meets is not thicker than that, the tick is done in 2 or 4 parts, each
+// with a look of its own. That has to come out the same every time, so the first look is for all of the tick, in however many parts it is given.
+static void needs(thread const Meeting& m,constant World& w,device atomic_uint* ctl) {
+  if(w.exact.z>0 || (m.a.kind!=FIELD && m.b.kind!=FIELD)) return;
+  float way=m.far-m.swing;
+  if((m.a.kind==BOX || m.a.kind==HULL) && 2*min(m.a.size.x,min(m.a.size.y,m.a.size.z))>way+m.swing) return;
+  way=max(way,length(m.spin)*m.reach);
+  if(way>LARGE*m.reach) atomic_fetch_max_explicit(ctl+LOOKS,way>2*LARGE*m.reach ? 4u : 2u,RELAXED);
 }
 kernel void bodyShare(constant World& w [[buffer(0)]],device const float4* s [[buffer(1)]],device const float4* dims [[buffer(2)]],device const uint4* tags [[buffer(3)]],
   device const float4* geometry [[buffer(4)]],device atomic_uint* ctl [[buffer(5)]],device uint4* pairs [[buffer(6)]],device uint4* parts [[buffer(7)]],uint id [[thread_position_in_grid]]) {
@@ -474,6 +644,7 @@ kernel void bodyShare(constant World& w [[buffer(0)]],device const float4* s [[b
     if(isWritten) break;
     count=k;
     if(count==0) return;
+    if(round==0) needs(m,w,ctl);
     if(count>MOST && round<7) { limit*=4; continue; }
     place=atomic_fetch_add_explicit(ctl+PARTS,count,RELAXED);
     if(place+count>w.exact.x) { atomic_fetch_or_explicit(ctl+HALT,MORE_PARTS,RELAXED); return; }
@@ -503,7 +674,7 @@ static void leaveAll(thread const Touches& all,thread const Meeting& m,constant 
   if(first+all.count>w.exact.y) { atomic_fetch_or_explicit(ctl+HALT,MORE_TOUCHES,RELAXED); return; }
   float4 own=m.a.kind==FIELD ? back(m.a.data[1]) : float4(0,0,0,1);
   for(uint g=0;g<all.count;g++) {
-    touches[first+g].n=float4(turn(own,all.n[g]),0);
+    touches[first+g].n=float4(turn(own,all.n[g]),isVague(all,g) ? 1.0f : 0.0f);
     for(uint k=0;k<TOPS;k++) { float4 x=all.at[g*TOPS+k]; touches[first+g].at[k]=float4(turn(own,x.xyz),x.w); }
   }
   parts[id].w=first<<4|all.count;
@@ -516,7 +687,7 @@ kernel void bodyTouchMesh(PART) {
   Meeting m=meetingOf(pair,w,s,dims);
   shapesOf(m,w.count.x,s,dims,tags,geometry);
   Touches all;
-  all.count=0;
+  none(all);
   Search search=searchOf(m);
   device const float4* g=m.b.data;
   bool isClosed=as_type<uint>(g[0].z)!=0;
@@ -551,11 +722,7 @@ static void placesOnFace(thread const Meeting& m,thread const Face& f,uint bunch
     uint l=as_type<uint>(x.w);
     float3 p=x.xyz,n=f.n;
     float h=dot(n,p-f.v[0]);
-    if(l!=0) {
-      float c=dot(opened(l),n);
-      if(c>0 && !isClosed) { n=-n; h=-h; c=-c; }
-      if(c>-0.6f) continue;
-    } else if(!isClosed && dot(inField(m.a.data,p-n*h).xyz,n)>0) { n=-n; h=-h; }
+    if(!isClosed && ((l&0xffff)!=0 ? dot(opened(l),n) : dot(inField(m.a.data,p-n*h).xyz,n))>0) { n=-n; h=-h; }
     float3 goes=m.goes+cross(m.spin,p);
     float closing=-dot(n,goes);
     if(h>NEAR+max(0.0f,closing)) continue;
@@ -563,13 +730,20 @@ static void placesOnFace(thread const Meeting& m,thread const Face& f,uint bunch
     float3 there=p-n*h;
     if(h>0) there+=(goes+n*closing)*min(1.0f,h/max(closing,1e-9f));
     if(!isOver(f,there)) continue;
-    if(h<-NEAR && (h<-4*cell || inField(m.a.data,there).w>0.5f*cell)) continue;
-    note(all,m,n,p-n*(0.5f*h),h,ALIKE);
+    if(h<-NEAR) {
+      if(h<-4*cell) continue;
+      // The triangle has to be in the first there. A sheet pushes the side that is nearer to it: else a thin wall would be drawn through it by its other side.
+      float4 in=inField(m.a.data,there);
+      if(in.w>0.5f*cell || (!isClosed && dot(in.xyz,n)>0)) continue;
+    }
+    float3 d=-n;
+    if(!canTouch(m.a.data,l,false,d)) continue;
+    note(all,m,n,p-n*(0.5f*h),h,ALIKE,false);
   }
 }
 // Corners and edges of a triangle in the distances of the first.
 static void faceInField(thread const Meeting& m,thread Face& f,bool isClosed,thread Touches& all) {
-  float cell=m.a.data[2].w,most=NEAR+m.swing+length(m.goes);
+  float cell=m.a.data[2].w,most=NEAR+m.far;
   float3 c=(f.v[0]+f.v[1]+f.v[2])/3;
   if(inField(m.a.data,c).w>most+max(distance(c,f.v[0]),max(distance(c,f.v[1]),distance(c,f.v[2])))) return;
   for(uint e=0;e<3;e++) {
@@ -587,10 +761,13 @@ static void faceInField(thread const Meeting& m,thread Face& f,bool isClosed,thr
       float size=length(d.xyz);
       if(gap>2*NEAR+m.swing || size<0.6f) continue;
       float3 n=-d.xyz/size;
+      bool vague=isBlurred(m.a,p-goes*d.w);
+      // Where two edges cross they push along the way between both.
+      if(vague && x>0 && x<1) n=unit(n-E*(dot(n,E)/(l*l)),n);
       if(!isClosed && dot(n,f.n)<0) turnOver(f);
       if(x<=0 ? !cornerPushes(m,f,e,n,0.3f) : x>=1 ? !cornerPushes(m,f,(e+1)%3,n,0.3f) : !edgePushes(f,e,n,0.3f)) continue;
       float before=gap-dot(n,goes)*d.w;
-      note(all,m,n,p+n*(0.5f*before),before,ALIKE);
+      note(all,m,n,p+n*(0.5f*before),before,ALIKE,vague);
     }
   }
 }
@@ -602,7 +779,7 @@ kernel void bodyTouchField(PART) {
   Meeting m=meetingOf(pair,w,s,dims);
   shapesOf(m,w.count.x,s,dims,tags,geometry);
   Touches all;
-  all.count=0;
+  none(all);
   Shares shares=sharesOf(m);
   if(shares.isTree) {
     Search search=searchOf(m);
@@ -637,7 +814,10 @@ kernel void bodyTouchField(PART) {
     for(uint at=part.y;at<part.z;at++) {
       uint b=at-shares.bunches;
       if(at<shares.bunches) { if(isNear(m,m.a,m.b,to,middle,at)) shell(m,m.a,m.b,to,middle,at,true,all); }
-      else if(m.b.kind==FIELD && b<as_type<uint>(m.b.data[0].y)) { if(isNear(m,m.b,m.a,m.q,m.middle,b)) shell(m,m.b,m.a,m.q,m.middle,b,false,all); }
+      else if(m.b.kind==FIELD && b<as_type<uint>(m.b.data[0].y)) {
+        if(!isNear(m,m.b,m.a,m.q,m.middle,b)) continue;
+        if(m.a.kind<BOX) roundOver(m,b,all); else if(m.a.kind==FIELD) shell(m,m.b,m.a,m.q,m.middle,b,false,all); else onSides(m,b,all);
+      }
       else tips(m,all);
     }
   }
@@ -648,8 +828,8 @@ kernel void bodyTouchField(PART) {
 
 // The rows of a pair, one behind the other: they have one colour, and begin with the pushes that they had a tick ago.
 kernel void bodySettle(constant World& w [[buffer(0)]],device const float4* s [[buffer(1)]],device const float4* dims [[buffer(2)]],device const uint4* parts [[buffer(3)]],
-  device const Touch* touches [[buffer(4)]],device atomic_uint* ctl [[buffer(5)]],device uint4* pairs [[buffer(6)]],device Row* rows [[buffer(7)]],device Marks* marks [[buffer(8)]],
-  device const uint2* oldSpans [[buffer(9)]],device const uint4* oldPairs [[buffer(10)]],device const Row* oldRows [[buffer(11)]],device const Marks* oldMarks [[buffer(12)]],
+  device const Touch* touches [[buffer(4)]],device atomic_uint* ctl [[buffer(5)]],device uint4* pairs [[buffer(6)]],device Row* rows [[buffer(7)]],device Places* marks [[buffer(8)]],
+  device const uint2* oldSpans [[buffer(9)]],device const uint4* oldPairs [[buffer(10)]],device const Row* oldRows [[buffer(11)]],device const Places* oldMarks [[buffer(12)]],
   device atomic_uint* used [[buffer(13)]],device uint2* fresh [[buffer(14)]],device Arms* arms [[buffer(15)]],uint id [[thread_position_in_grid]]) {
   if(id>=atomic_load_explicit(ctl+PAIRS,RELAXED)) return;
   uint4 pair=pairs[id];
@@ -658,51 +838,104 @@ kernel void bodySettle(constant World& w [[buffer(0)]],device const float4* s [[
   pairs[id].w=NONE;
   Meeting m=meetingOf(pair,w,s,dims);
   bool isRound=m.a.kind<BOX;
-  Touches all;
-  all.count=0;
-  for(uint p=pair.z;p<pair.z+(pair.w&COUNT);p++) {
-    uint found=parts[p].w;
-    for(uint g=0;g<(found&15);g++) {
-      device const Touch& t=touches[(found>>4)+g];
-      float4 last=float4(FAR);
-      for(uint k=0;k<TOPS;k++) {
-        float4 x=t.at[k];
-        if(k>0 && !any(x!=last)) continue;
-        put(all,m.reachA,t.n.xyz,x,isRound ? FLAT : ALIKE);
-        last=x;
-      }
-    }
-  }
-  if(all.count==0) return;
-  uint n=w.count.x,colour=PALE,known=0,from[PAST];
-  float3 pastAt[PAST],pastN[PAST];
+  uint n=w.count.x,colour=PALE,known=0,from[PAST],first=pair.z,last=pair.z+(pair.w&COUNT),wasMany=0;
+  // Points are known again by where they lie on the smaller one of both. Where one that pushed would be now, with how far apart both are there; FAR when it is not to be kept.
+  float3 pastAt[PAST],pastN[PAST],was[WAYS],now[WAYS];
+  float4 kept[PAST];
   float4 to=back(m.into),second=back(m.q);
-  // The second may reach so far that halves do not tell its places apart: then those in the first have to do, as they do for a plane.
-  bool both=m.b.kind!=PLANE && m.reachB<50*m.reachA;
+  bool isSmall=m.reachB<m.reachA && m.b.kind!=PLANE,both=m.b.kind!=PLANE && m.reachB<40;
   uint2 past=sought(oldSpans,oldPairs,pair.x,pair.y);
   if(past.x==NONE) past=sought(oldSpans,oldPairs,pair.y,pair.x);
   if(past.x!=NONE) for(uint at=past.x;;at++) {
     uint z=oldRows[at].code.z;
     if(at==past.x && colourOf(z)<LAST) colour=colourOf(z);
     float3 N=turn(to,oldRows[at].normal.xyz);
+    bool isNew=true;
+    for(uint k=0;k<wasMany;k++) if(dot(was[k],N)>ALIKE) isNew=false;
+    if(isNew && wasMany<WAYS) was[wasMany++]=N;
     for(uint k=0;k<pointsOf(z) && known<PAST;k++) {
-      pastAt[known]=float3(oldMarks[at].a[k].xyz)*m.reachA;
+      float3 a=placeOf(oldMarks[at].a[k],m.reachA),b=a;
+      if(both) b=turn(m.q,placeOf(oldMarks[at].b[k],m.reachB))+m.middle;
+      pastAt[known]=isSmall ? b : a;
+      kept[known]=float4(a-b,both && !isRound && (z>>(3+k)&1)!=0 ? 0.0f : FAR);
       pastN[known]=N;
       from[known]=4*at+k;
       known++;
     }
     if((z&GOES_ON)==0 || known==PAST) break;
   }
-  float near=(0.15f*m.reachA)*(0.15f*m.reachA);
+  Touches all;
+  none(all);
+  // Where it is touched from more sides than can be kept those have to stay that were there a tick ago: each goes on as the one that is most alike now.
+  if(!isRound && wasMany>0) {
+    float like[WAYS];
+    for(uint k=0;k<wasMany;k++) like[k]=0.99f;
+    for(uint p=first;p<last;p++) for(uint g=0;g<(parts[p].w&15);g++) {
+      float4 l=touches[(parts[p].w>>4)+g].n;
+      if(l.w!=0) continue;
+      for(uint k=0;k<wasMany;k++) { float d=dot(was[k],l.xyz); if(d>like[k]) { like[k]=d; now[k]=l.xyz; } }
+    }
+    for(uint k=0;k<wasMany;k++) {
+      bool isNew=like[k]>0.99f;
+      for(uint g=0;g<all.count;g++) if(dot(all.n[g],now[k])>ALIKE) isNew=false;
+      if(!isNew) continue;
+      all.n[all.count]=now[k];
+      all.deep[all.count]=FAR;
+      all.count++;
+    }
+  }
+  // What pushed a tick ago goes on doing so while it is still in one place: where two edges cross a place is within the other at one tick and beside it at the next, and with each change what lies there
+  // would be jolted.
+  float side=isSmall ? 0.5f : -0.5f;   // from the surface of the smaller one to the middle between both, along the way of the push
+  for(uint i=0;i<known;i++) {
+    if(kept[i].w==FAR) continue;
+    float3 d=kept[i].xyz;
+    kept[i].w=FAR;
+    for(uint g=0;g<all.count;g++) {
+      float3 l=all.n[g];
+      if(dot(l,pastN[i])<ALIKE) continue;
+      float h=dot(l,d);
+      if(h>=NEAR || length_squared(d-l*h)>=0.0225f*NEAR*NEAR) break;
+      kept[i]=float4(pastAt[i]+l*(side*h),h);
+      put(all,m,l,kept[i],ALIKE,false);
+      break;
+    }
+  }
+  // Others only take their places when they say more by a good deal: with which of two neighbours counts changing from tick to tick a stack would never come to rest.
+  for(uint g=0;g<all.count;g++) if(all.deep[g]<FAR) { all.deep[g]-=0.05f*NEAR; all.best[2*g]+=0.02f*m.reach; all.best[2*g+1]+=0.02f*m.reach; }
+  // First all that is certain, then of the rest what says more than that.
+  bool isLeft=false;
+  float cell=max(dims[4*n+m.i].y,dims[4*n+m.j].y),apart=max(dims[4*n+m.i].z,dims[4*n+m.j].z);
+  for(uint round=0;round<(isLeft ? 2 : 1);round++) for(uint p=first;p<last;p++) {
+    uint found=parts[p].w;
+    for(uint g=0;g<(found&15);g++) {
+      device const Touch& t=touches[(found>>4)+g];
+      bool vague=t.n.w!=0;
+      if(vague!=(round>0)) { isLeft=true; continue; }
+      float4 last_=float4(FAR);
+      for(uint k=0;k<TOPS;k++) {
+        float4 x=t.at[k];
+        if(k>0 && !any(x!=last_)) continue;
+        last_=x;
+        if(vague && isKnown(all,t.n.xyz,x,cell,apart)) continue;
+        put(all,m,t.n.xyz,x,isRound ? FLAT : ALIKE,vague);
+      }
+    }
+  }
+  if(all.count==0) return;
+  float near=(0.15f*m.reach)*(0.15f*m.reach);
   uint picks[WAYS],firsts[WAYS],counts[WAYS],lines=0,points=0;
   for(uint g=0;g<all.count;g++) {
     uint before=0;
-    if(!isRound) for(uint k=0;k<TOPS;k++) for(uint i=0;i<known;i++)
-      if(dot(pastN[i],all.n[g])>0.9f && distance_squared(pastAt[i],all.at[g*TOPS+k].xyz)<0.05f*near) before|=1u<<k;
-    uint first=0,count=0;
-    picks[g]=picked(all,g,before,isRound,first,count);
-    firsts[g]=first; counts[g]=count;
-    lines+=count>first ? 2 : 1;
+    if(!isRound) for(uint k=0;k<TOPS;k++) {
+      float4 x=all.at[g*TOPS+k];
+      float3 own=x.xyz-all.n[g]*(side*x.w);
+      for(uint i=0;i<known;i++) if(dot(pastN[i],all.n[g])>0.9f && distance_squared(pastAt[i],own)<0.05f*near) before|=1u<<k;
+    }
+    uint four=0,count=0;
+    picks[g]=picked(all,g,before,isRound,four,count);
+    firsts[g]=four; counts[g]=count;
+    lines+=count>four ? 2 : 1;
     points+=count;
   }
   uint place=atomic_fetch_add_explicit(ctl+ROWS,lines,RELAXED);
@@ -714,6 +947,9 @@ kernel void bodySettle(constant World& w [[buffer(0)]],device const float4* s [[
   for(uint g=0;g<all.count;g++) {
     float3 l=all.n[g],N=turn(m.into,l);
     uint at=0,end=firsts[g];
+    // How many push along this way, those of other ways by as much as they do.
+    float many=0;
+    for(uint k=0;k<all.count;k++) { float d=dot(l,all.n[k]); many+=d*d*float(counts[k]); }
     float4 rolls=0;
     while(at<counts[g]) {
       uint begin=at;
@@ -721,11 +957,12 @@ kernel void bodySettle(constant World& w [[buffer(0)]],device const float4* s [[
         float4 x=all.at[g*TOPS+(picks[g]>>4*at&15)];
         // How fast they come apart when they meet. What only falls has fallen for a part of the tick by then: for as much of it as it needs to get there.
         float closing=-dot(l,m.goes+cross(m.spin,x.xyz)),part=x.w>0 ? min(1.0f,x.w/max(closing,1e-9f)) : 0.0f,fast=-closing/m.dt-(1-part)*dot(l,m.falls);
+        float3 own=x.xyz-l*(side*x.w);
         float best=near;
         uint which=PAST;
         for(uint i=0;i<known;i++) if(!(taken>>i&1) && dot(pastN[i],l)>0.9f) {
           // The point of a ball stays beneath its middle while it rolls: it is known by the way that it is pushed.
-          float d=m.a.kind==BALL ? near*(1-dot(pastN[i],l)) : distance_squared(pastAt[i],x.xyz);
+          float d=m.a.kind==BALL ? near*(1-dot(pastN[i],l)) : distance_squared(pastAt[i],own);
           if(d<best) { best=d; which=i; }
         }
         float4 push=0;
@@ -742,10 +979,18 @@ kernel void bodySettle(constant World& w [[buffer(0)]],device const float4* s [[
         arms[row].ra[k]=float4(ra+m.armA,x.w);
         arms[row].rb[k]=float4(ra+m.armB,fast);
         rows[row].push[k]=push;
-        marks[row].a[k]=half4(float4(x.xyz/m.reachA,0));
-        marks[row].b[k]=half4(float4(both ? turn(second,x.xyz-m.middle)/m.reachB : float3(0),0));
-        deepest=max(deepest,-x.w);
-        if(x.w<-NEAR) sunk++;
+        if(which<PAST && kept[which].w!=FAR && !any(x.xyz!=kept[which].xyz)) {
+          // It is the one of the last tick, and stays where it was on both.
+          marks[row].a[k]=oldMarks[from[which]>>2].a[from[which]&3];
+          marks[row].b[k]=oldMarks[from[which]>>2].b[from[which]&3];
+        } else {
+          marks[row].a[k]=stored(x.xyz+l*(0.5f*x.w),m.reachA);
+          marks[row].b[k]=both ? stored(turn(second,x.xyz-l*(0.5f*x.w)-m.middle),m.reachB) : uint2(0,0);
+        }
+        // A corner that goes past an edge can lie behind the plane of a side that it only comes to in front of: what is out by itself when the tick is over does not count.
+        float in=-x.w-max(0.0f,fast)*m.dt;
+        deepest=max(deepest,in);
+        if(in>NEAR) sunk++;
         if(bounce>0 && fast<-0.7f) bounces=true;
       }
       if(isRound) {
@@ -753,7 +998,7 @@ kernel void bodySettle(constant World& w [[buffer(0)]],device const float4* s [[
         rows[row].push[3]=rolls;
       }
       bool isLast=row+1==place+lines;
-      rows[row].code=uint4(m.ca|m.cb<<16,m.i<<16|m.j,(at-begin)|(isLast ? 0u : GOES_ON)|(row==place ? colour : BEHIND)<<8|goes<<14|uint(saturate(bounce)*65535)<<16,0);
+      rows[row].code=uint4(m.ca|m.cb<<16,m.i<<16|m.j,(at-begin)|(isLast ? 0u : GOES_ON)|(row==place ? colour : BEHIND)<<8|goes<<14|bounced(bounce,true,many),0);
       rows[row].normal=float4(N,rubs);
       row++;
       end=counts[g];

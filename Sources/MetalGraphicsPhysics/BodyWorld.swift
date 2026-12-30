@@ -148,7 +148,7 @@ public final class BodyWorld: SolidWorld {
   }
   /// Whether these bodies can be worked out, without doing so: throws what the initializer would.
   public static func validate(_ bodies: [RigidBody]) throws { _ = try BodyInput(bodies) }
-  private static let nothing = BodySolver.Numbers(halt: 0, pairs: 0, rows: 0, fresh: 0, deepest: 0, points: 0, known: 0, sunk: 0, levels: 0, left: 0, colors: 0, error: 0, bounces: 0, parts: 0, touches: 0, z: 0)
+  private static let nothing = BodySolver.Numbers(halt: 0, pairs: 0, rows: 0, fresh: 0, deepest: 0, points: 0, known: 0, sunk: 0, levels: 0, left: 0, colors: 0, error: 0, bounces: 0, parts: 0, touches: 0, looks: 0)
 
   // MARK: What it is asked
 
@@ -403,6 +403,7 @@ public final class BodyWorld: SolidWorld {
     }
     if n.halt & (N.moreParts | N.moreTouches) != 0 { try solver.share(parts: Int(n.parts) * 3 / 2, touches: Int(n.touches) * 3 / 2) }
     if n.halt & N.moreColors != 0 { solver.colors = min(31, Int(n.colors) + 2) }
+    if n.halt & N.otherLooks != 0 { solver.looks = max(1, Int(n.looks)) }
     if n.halt & N.breaks != 0 { frees[done] = (frees[done] ?? []) + broken }
     try solver.resume()
   }

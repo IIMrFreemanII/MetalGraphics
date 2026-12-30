@@ -466,14 +466,15 @@ extension BodyReference {
     }
     numbers.points += count
 
-    let lines = count > firstRow ? 2 : 1, place = rows.count, friction = (state[2 * n + i].w * state[2 * n + j].w).squareRoot()
+    let lines = count > firstRow ? 2 : 1, place = rows.count, friction = (state[2 * n + i].w * state[2 * n + j].w).squareRoot(), finest: Float = goes > 0 ? 4095 : 65535
     for k in 0..<lines {
       let number = UInt32(k == 0 ? i << 16 | j : j << 16 | i), colour = colours[k]
       if colour == Self.pale { fresh.append((place + k, Self.shuffle(number))) } else {
         for body in [ca, cb] where state[body].w > 0 { used[body] |= 1 << colour }
       }
-      rows.append(Row(a: ca, b: cb, number: number, colour: colour, bounce: Float(UInt32(simd_clamp(bounce, 0, 1) * 65535)) / 65535, normal: R4(N, friction),
-                      points: Array(k == 0 ? points[..<min(firstRow, count)] : points[firstRow...]), goes: goes))
+      rows.append(Row(a: ca, b: cb, number: number, colour: colour, bounce: Float(UInt32(simd_clamp(bounce, 0, 1) * finest)) / finest, normal: R4(N, friction),
+                      points: Array(k == 0 ? points[..<min(firstRow, count)] : points[firstRow...]), goes: goes,
+                      stiffer: goes > 0 ? Int(simd_clamp(3 * log2(0.25 * Float(count)) + 0.5, 0, 15)) : 0))
     }
     if goes > 1 {
       rows[place].rolling = max(dims[4 * n + i].x, dims[4 * n + j].x) * (goes > 2 ? a.r * b.r / (a.r + b.r) : a.r)

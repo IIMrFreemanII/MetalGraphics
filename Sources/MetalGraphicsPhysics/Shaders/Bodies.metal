@@ -26,12 +26,15 @@ kernel void bodyStart(WORLD,STATE,CTL,device const float4* before [[buffer(9)]],
   uint n=w.count.x;
   for(uint k=0;k<4;k++) s[k*n+id]=before[k*n+id];
   for(uint k=0;k<3;k++) atomic_store_explicit(bids+k*n+id,0,RELAXED);
+  // What pushes from outside and how hard groups are hit is one for the whole tick.
+  if(w.exact.z>0) return;
   if(id>=w.count.y) atomic_store_explicit(hits+id-w.count.y,0,RELAXED);
   if(w.pushes.x>0) { given[id]=0; given[n+id]=0; }
 }
 kernel void bodyClear(WORLD,CTL,device atomic_uint* heads [[buffer(9)]],ID) {
   if(isHalted(ctl)) return;
-  if(id>0 && id<NUMBERS) atomic_store_explicit(ctl+id,0,RELAXED);
+  // In how many parts the tick is done its first look says.
+  if(id>0 && id<NUMBERS && (id!=LOOKS || w.exact.z==0)) atomic_store_explicit(ctl+id,0,RELAXED);
   if(id<w.count.w) atomic_store_explicit(heads+id,NONE,RELAXED);
 }
 // What moves by itself pushes others and is pushed by none. leads: four times four numbers for each: where it is at the end of the tick with its number, how it is turned there, and how fast
@@ -42,7 +45,7 @@ kernel void bodyLead(WORLD,STATE,device const float4* leads [[buffer(3)]],PASS,C
   if(pass.x==0) {
     s[2*n+i].xyz=leads[4*id+2].xyz;
     s[3*n+i].xyz=leads[4*id+3].xyz;
-  } else if(pass.x<w.pushes.z) {
+  } else if(pass.x+w.exact.z*(w.pushes.z/w.exact.w)<w.pushes.z) {
     s[i].xyz=before[i].xyz+(float(pass.x)*w.pull.w)*leads[4*id+2].xyz;
     s[n+i]=turned(s[n+i],w.pull.w*leads[4*id+3].xyz);
   } else {
@@ -253,6 +256,11 @@ kernel void bodySizes(WORLD,PASS,CTL,device uint* bins [[buffer(11)]],device uin
     return;
   }
   if(pass.x==2) {
+    // Where something thin and fast comes near another the tick is given again in parts (bodyShare).
+    if(w.exact.z==0 && (atomic_load_explicit(ctl+HALT,RELAXED)&~MORE_PARTS)==0 && max(1u,atomic_load_explicit(ctl+LOOKS,RELAXED))!=w.exact.w) {
+      atomic_fetch_or_explicit(ctl+HALT,OTHER_LOOKS,RELAXED);
+      halted=true;
+    }
     uint parts=halted ? 0 : atomic_load_explicit(ctl+PARTS,RELAXED);
     bool few=parts<=FEW_PARTS;
     send(sizes,OF_PARTS,few ? 64*parts : 0);
@@ -356,13 +364,13 @@ kernel void bodyOrder(device const Row* rows [[buffer(7)]],device uint* sorted [
 
 // MARK: small steps
 
-// Gravity, a share of what pushes from outside, and all that the rows pushed a body with in the last small step once more: `base` is how fast it was before that. In the first one they push
-// it themselves, for they are new, and what pushes from outside is there already.
+// Gravity, a share of what pushes from outside, and all that the rows pushed a body with in the last small step once more: `base` is how fast it was before that (1). In the first one of a tick
+// they push it themselves, for they are new, and what pushes from outside is there already (0); in the first one after another look only the rows are new (2).
 kernel void bodyPull(WORLD,STATE,DIMS,PASS,CTL,device float4* base [[buffer(8)]],device const float4* given [[buffer(13)]],ID) {
   uint n=w.count.x,i=id;
   if(s[i].w<=0 || isHalted(ctl)) return;
   float3 v=s[2*n+i].xyz,spin=s[3*n+i].xyz,more=0,turns=0;
-  if(pass.x>0) { more=v-base[i].xyz; turns=spin-base[n+i].xyz; }
+  if(pass.x==1) { more=v-base[i].xyz; turns=spin-base[n+i].xyz; }
   if(w.pushes.x>0) {
     float share=1/float(w.pushes.z);
     if(pass.x==0) share-=1;
@@ -395,12 +403,73 @@ kernel void bodyDrift(WORLD,STATE,DIMS,CTL,device float4* base [[buffer(8)]],ID)
   base[n+i].xyz+=then-spin;
 }
 
+// Where the points of a row go along: all scenes but old ones. How that goes is seen once, as it begins: while the points of what comes down take turns its spin swings to and fro, and a push that
+// is taken back in another place than it was given would leave it turning.
+static void pressAlong(constant World& w,device Row* rows,device const Arms* arms,uint at,uint how,thread Mover& a,thread Mover& b,float3 ma,float3 mb,float4 da,float4 db,float3 apart) {
+  uint4 code=rows[at].code;
+  uint count=pointsOf(code.z),goes=goesOf(code.z);
+  float4 N=rows[at].normal,soft=code.z>>28!=0 ? softened(w,code.z) : w.soft;
+  float3 u=N.xyz;
+  // It pushes where the point is by the middle of the step: an arm that stays as it was leads what lies on a turntable off along a straight line.
+  float h=w.pull.w,ahead=how==APART ? 0.5f*h : 0.0f,all=0;
+  float3 spins=goes==1 ? ahead*a.w : float3(0),slips=apart+ahead*(a.v-b.v);
+  // Each point moves the others: when that is much it goes over them once more, and when something comes down fast until it is even, or what falls flat would tip to the side of its first corner.
+  for(uint round=0;round<MORE_ROUNDS;round++) {
+    float most=0,changed=0;
+    all=0;
+    for(uint k=0;k<count;k++) {
+      float4 x=arms[at].ra[k],f=rows[at].push[k];
+      float3 ra=x.xyz,rb=arms[at].rb[k].xyz,to_=0,on=0;
+      if(goes==1) to_=moved(da,ra);
+      if(goes<3) on=moved(db,rb);
+      float gap=x.w+dot(u,(ma+to_)-(mb+on)),back_=0,share=1,keep=0;
+      ra+=to_;
+      ra+=cross(spins,ra);
+      if(goes<3) rb=slips+ra;
+      if(gap>0) back_=gap/h;
+      else if(how==APART) { back_=max(soft.x*min(0.0f,gap+SINK),-soft.w); share=soft.y; keep=soft.z; }
+      float to=max(0.0f,f.w-share*(dot(u,speedAt(a,b,ra,rb))+back_)/gives(a,b,ra,rb,u)-keep*f.w);
+      push(a,b,ra,rb,(to-f.w)*u);
+      // Friction: against the way it slides, but no more than its share of what presses.
+      float3 v=speedAt(a,b,ra,rb),slides=v-u*dot(u,v),rubs=f.xyz-slides/gives(a,b,ra,rb,unit(slides,beside(u)));
+      rubs-=u*dot(u,rubs);
+      rubs*=min(1.0f,N.w*to/max(length(rubs),1e-10f));
+      push(a,b,ra,rb,rubs-f.xyz);
+      rows[at].push[k]=float4(rubs,to);
+      all+=to;
+      most=max(most,max(to,f.w));
+      changed=max(changed,max(abs(to-f.w),length(rubs-f.xyz)));
+    }
+    if(goes>1) {
+      // It rolls on more than a point, so that holds it back around any axis, by a share of what presses.
+      float3 was=rows[at].push[3].xyz,spin=a.w-b.w,d=unit(spin,u),t=was-spin/max(dot(d,a.turns*d+b.turns*d),1e-10f);
+      t*=min(1.0f,arms[at].ra[3].w*all/max(length(t),1e-10f));
+      twist(a,b,t-was);
+      rows[at].push[3]=float4(t,0);
+    }
+    if(round==0 ? changed<=EVEN*most : changed*(a.m+b.m)<=SLOW) break;
+  }
+  if(how!=REST) return;
+  for(uint k=0;k<count;k++) if(rows[at].push[k].w>0) code.z|=8u<<k;
+  if(goes==1 && count>1) {
+    // What lies flat loses a little when it rocks, as something round does when it rolls: by a share of what presses, and by half of how wide it lies across the way that it turns.
+    float3 spin=a.w-b.w;
+    spin-=u*dot(u,spin);
+    float3 d=unit(spin,beside(u)),e=cross(u,d);
+    float least=FAR,most=-FAR;
+    for(uint k=0;k<count;k++) { float x=dot(arms[at].ra[k].xyz,e); least=min(least,x); most=max(most,x); }
+    twist(a,b,-min(length(spin)/max(dot(d,a.turns*d+b.turns*d),1e-10f),0.5f*w.spring.z*all*(most-least))*d);
+  }
+  code.w=as_type<uint>(as_type<float>(code.w)+all);
+  rows[at].code=code;
+}
+
 // `along` is known when this is compiled: whether the points of a row go along with what they are on.
 static void press(constant World& w,device float4* s,device const float4* before,device const float4* dims,device Row* rows,device const Arms* arms,uint at,uint how,bool along) {
   uint n=w.count.x;
   uint4 code=rows[at].code;
   uint i=code.x&0xffff,j=code.x>>16,count=pointsOf(code.z),goes=along ? goesOf(code.z) : 0;
-  float bounce=float(code.z>>16)/65535;
+  float bounce=bounceOf(code.z,along);
   if(how==BOUNCE && bounce==0) return;
   float4 N=rows[at].normal;
   float3 u=N.xyz;
@@ -420,28 +489,17 @@ static void press(constant World& w,device float4* s,device const float4* before
     }
     rows[at].code.w=as_type<uint>(as_type<float>(code.w)+sum);
   } else {
-    float h=w.pull.w,ahead=how==APART ? 0.5f*h : 0.0f;
+    float h=w.pull.w;
     float4 da=between(s[n+i],before[n+i]),db=between(s[n+j],before[n+j]);
     float3 ma=s[i].xyz-before[i].xyz,mb=s[j].xyz-before[j].xyz;
+    if(along) { pressAlong(w,rows,arms,at,how,a,b,ma,mb,da,db,s[i].xyz-s[j].xyz); leave(a,i,n,s); leave(b,j,n,s); return; }
     // Each point moves the others: when that is much it goes over them once more, or what comes down on an edge would tip to the side of its first corner.
     for(uint round=0;round<ROUNDS;round++) {
-      float most=0,changed=0,all=0;
+      float most=0,changed=0;
       for(uint k=0;k<count;k++) {
         float4 x=arms[at].ra[k],f=rows[at].push[k];
         float3 ra=x.xyz,rb=arms[at].rb[k].xyz;
-        float gap,back_=0,share=1,keep=0;
-        if(goes==0) gap=x.w+dot(u,(ma+turn(da,ra)-ra)-(mb+turn(db,rb)-rb));
-        else {
-          float3 to_=0,on=0;
-          if(goes==1) to_=moved(da,ra);
-          if(goes<3) on=moved(db,rb);
-          gap=x.w+dot(u,(ma+to_)-(mb+on));
-          // It pushes where the point is by the middle of the step: an arm that stays as it was leads what lies on a turntable off along a straight line.
-          float3 turns=0;
-          if(goes==1) turns=cross(a.w,ra+to_);
-          if(goes<3) rb=s[i].xyz-s[j].xyz+ra+to_+ahead*(a.v+turns-b.v);
-          ra+=to_+ahead*turns;
-        }
+        float gap=x.w+dot(u,(ma+turn(da,ra)-ra)-(mb+turn(db,rb)-rb)),back_=0,share=1,keep=0;
         if(gap>0) back_=gap/h;
         else if(how==APART) { back_=max(w.soft.x*min(0.0f,gap+SINK),-w.soft.w); share=w.soft.y; keep=w.soft.z; }
         float to=max(0.0f,f.w-share*(dot(u,speedAt(a,b,ra,rb))+back_)/gives(a,b,ra,rb,u)-keep*f.w);
@@ -452,16 +510,8 @@ static void press(constant World& w,device float4* s,device const float4* before
         rubs*=min(1.0f,N.w*to/max(length(rubs),1e-10f));
         push(a,b,ra,rb,rubs-f.xyz);
         rows[at].push[k]=float4(rubs,to);
-        all+=to;
         most=max(most,max(to,f.w));
         changed=max(changed,max(abs(to-f.w),length(rubs-f.xyz)));
-      }
-      if(goes>1) {
-        // It rolls on more than a point, so that holds it back around any axis, by a share of what presses.
-        float3 was=rows[at].push[3].xyz,spin=a.w-b.w,d=unit(spin,u),t=was-spin/max(dot(d,a.turns*d+b.turns*d),1e-10f);
-        t*=min(1.0f,arms[at].ra[3].w*all/max(length(t),1e-10f));
-        twist(a,b,t-was);
-        rows[at].push[3]=float4(t,0);
       }
       if(changed<=EVEN*most) break;
     }

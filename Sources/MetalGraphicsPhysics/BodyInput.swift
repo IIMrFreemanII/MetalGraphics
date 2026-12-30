@@ -80,7 +80,11 @@ struct BodyInput {
       dims[i] = R4(size, shape.w)
       dims[n + i] = R4(turning.x, turning.y, turning.z, i < first ? shape.z : 0)
     }
-    self.dims = dims + (0..<n).map { R4($0 < first ? bodies[$0].settings.rolling ?? 0 : 0, 0, 0, 0) }
+    self.dims = dims + (0..<n).map { i in
+      guard i < first else { return .zero }
+      if case .exact(let shape) = bodies[i].shape { return R4(bodies[i].settings.rolling ?? 0, shape.cell, shape.apart, 0) }
+      return R4(bodies[i].settings.rolling ?? 0, 0, 0, 0)
+    }
     let exact = bodies.compactMap { if case .exact(let shape) = $0.shape { shape } else { nil } }
     (hasMeshes, hasFields) = (exact.contains { !$0.isLoose }, exact.contains { $0.isLoose })
     goes = !exact.isEmpty || bodies.contains { $0.settings.rolling != nil }

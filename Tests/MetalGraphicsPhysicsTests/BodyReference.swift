@@ -29,6 +29,8 @@ struct BodyReference {
     var points: [Point]
     /// How its points go along (`goesOf` in Bodies.h), how hard a round one rolls in metres, and what held it back.
     var goes = 0, rolling: Float = 0, twist = R3.zero
+    /// How much stiffer all points of its pair would be than four, in thirds of a doubling (`bounced` in Bodies.h).
+    var stiffer = 0
   }
   /// The last colour, of rows that found none, and no colour yet.
   static let last = 31, pale = 63
@@ -37,7 +39,8 @@ struct BodyReference {
   let input: BodyInput
   let pull: R4
   private let steps: Int
-  private let soft, loose: R4
+  /// How contacts and joints give way: `soft[k]` when all points of a pair would be stiffer than four by k thirds of a doubling (`softened` in Bodies.h).
+  private let soft: [R4], loose: R4
 
   /// As in a slice: four rows of `count` numbers each (place and 1 over the mass, turn, speed with friction, spin with bounce).
   private(set) var state: [R4]
@@ -58,7 +61,7 @@ struct BodyReference {
       let turns = 2 * .pi * hertz, a = 2 * damping + h * turns, b = h * turns * a, c = 1 / (1 + b)
       return R4(turns / a, b * c, c, 3)
     }
-    (pull, self.soft, loose) = (R4(gravity, h), soft(0.25 / h, 2), soft(0.125 / h, 2))
+    (pull, self.soft, loose) = (R4(gravity, h), (0..<16).map { soft(0.25 / h * exp2(-Float($0) / 6), 2) }, soft(0.125 / h, 2))
     pulls = Array(repeating: .zero, count: input.joints.count / 3)
   }
 
@@ -302,7 +305,7 @@ struct BodyReference {
     for at in order {
       var row = rows[at]
       if how == .bounce && row.bounce == 0 { continue }
-      let i = row.a, j = row.b, N = row.normal, u = N.three
+      let i = row.a, j = row.b, N = row.normal, u = N.three, soft = soft[row.stiffer]
       var a = mover(i), b = mover(j)
       if how == .again {
         for p in row.points { Self.push(&a, &b, p.ra.three, p.rb.three, p.push.three + p.push.w * u) }
@@ -320,8 +323,10 @@ struct BodyReference {
       } else {
         let h = pull.w, ahead = how == .apart ? 0.5 * h : 0, da = Self.between(state[n + i], before[n + i]), db = Self.between(state[n + j], before[n + j])
         let ma = state[i].three - before[i].three, mb = state[j].three - before[j].three
-        // Each point moves the others: when that is much it goes over them once more.
-        for _ in 0..<2 {
+        // How the points go along is seen as it begins.
+        let spins = row.goes == 1 ? ahead * a.w : .zero, slips = state[i].three - state[j].three + ahead * (a.v - b.v)
+        // Each point moves the others: when that is much it goes over them once more, and when something comes down fast until it is even.
+        for round in 0..<(row.goes > 0 ? 16 : 2) {
           var most: Float = 0, changed: Float = 0, all: Float = 0
           for k in row.points.indices {
             let x = row.points[k].ra, f = row.points[k].push
@@ -330,9 +335,8 @@ struct BodyReference {
             let gap = x.w + dot(u, (ma + ta - ra) - (mb + tb - rb))
             if row.goes > 0 {
               // It pushes where the point is by the middle of the step.
-              let way = row.goes > 1 ? a.v : a.v + cross(a.w, ta)
-              if row.goes < 3 { rb = state[i].three - state[j].three + ta + ahead * (way - b.v) }
-              ra = ta + ahead * (way - a.v)
+              ra = ta + cross(spins, ta)
+              if row.goes < 3 { rb = slips + ra }
             }
             var back: Float = 0, share: Float = 1, keep: Float = 0
             if gap > 0 { back = gap / h } else if how == .apart { back = max(soft.x * min(0, gap + 0.0002), -soft.w); share = soft.y; keep = soft.z }
@@ -356,11 +360,20 @@ struct BodyReference {
             Self.twist(&a, &b, t - row.twist)
             row.twist = t
           }
-          if changed <= 0.1 * most { break }
+          if round == 0 || row.goes == 0 ? changed <= 0.1 * most : changed * (a.m + b.m) <= 0.05 { break }
         }
         if how == .rest {
           for (k, p) in row.points.enumerated() where p.push.w > 0 { row.pushed |= 1 << k }
-          row.total += row.points.reduce(0) { $0 + $1.push.w }
+          let sum = row.points.reduce(0) { $0 + $1.push.w }
+          row.total += sum
+          if row.goes == 1 && row.points.count > 1 {
+            // What lies flat loses a little when it rocks.
+            var spin = a.w - b.w
+            spin -= u * dot(u, spin)
+            let d = Self.unit(spin, Self.beside(u)), e = cross(u, d), wide = row.points.map { dot($0.ra.three, e) }
+            let most = 0.5 * BodySolver.rocking * sum * (wide.max()! - wide.min()!)
+            Self.twist(&a, &b, -min(simd_length(spin) / max(dot(d, a.turns * d + b.turns * d), 1e-10), most) * d)
+          }
           rows[at] = row
         } else {
           rows[at].points = row.points

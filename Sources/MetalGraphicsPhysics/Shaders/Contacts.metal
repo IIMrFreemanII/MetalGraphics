@@ -428,7 +428,7 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
       if(s[ca].w>0) atomic_fetch_or_explicit(used+ca,1u<<colour,RELAXED);
       if(s[cb].w>0) atomic_fetch_or_explicit(used+cb,1u<<colour,RELAXED);
     }
-    rows[row].code=uint4(ca|cb<<16,number,(r==0 ? first : count-first)|colour<<8|goes<<14|uint(saturate(bounce)*65535)<<16,0);
+    rows[row].code=uint4(ca|cb<<16,number,(r==0 ? first : count-first)|colour<<8|goes<<14|bounced(bounce,goes>0,float(count)),0);
     rows[row].normal=float4(N,sqrt(s[2*n+i].w*s[2*n+j].w));
   }
   pairs[id].z=place;
