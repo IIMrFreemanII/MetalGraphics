@@ -62,7 +62,10 @@ public final class BodyWorld: SolidWorld {
   public private(set) var waitMilliseconds = 0.0
   public var submissions: Int { solver.submissions }
   public var dispatches: Int { solver.dispatches }
-  public var allocatedBytes: Int { solver.bytes + 64 * count * (slices.count + idle.count) + kept.reduce(0) { $0 + $1.state.bytes } }
+  public var allocatedBytes: Int {
+    let poses = slices.count + idle.count
+    return solver.bytes + 64 * count * poses + keptBytes
+  }
   /// Small steps in a tick.
   public var steps: Int { solver.steps }
   /// How long the GPU took for a tick lately, in milliseconds.
@@ -83,6 +86,7 @@ public final class BodyWorld: SolidWorld {
   static let firstGap = 60
   /// What the kept states may take, in bytes.
   private static let mostKept = 400 << 20
+  private var keptBytes: Int { kept.reduce(0) { $0 + $1.state.bytes } }
   /// What pushes in each tick, one for each body, in the order of their numbers.
   private var pushes: [Int: [BodyPush]]
   /// The groups that no longer hold in the tick after this one.
@@ -331,7 +335,7 @@ public final class BodyWorld: SolidWorld {
     guard kept[at - 1].tick != done else { return }
     kept.insert((done, state), at: at)
     // When there is no more room every second one goes.
-    while kept.count > 2, kept.reduce(0, { $0 + $1.state.bytes }) > Self.mostKept {
+    while kept.count > 2, keptBytes > Self.mostKept {
       gap *= 2
       kept.removeAll { $0.tick % gap != 0 }
     }

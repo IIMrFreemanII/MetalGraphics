@@ -236,81 +236,83 @@ static float3 witness(thread const Shape& a,thread const Shape& b,thread const A
 
 // MARK: the points
 
-// The face of a shape that looks a way, as seen along the normal: the edges around it, and how it leans.
-struct Side { float3 from[16],to[16]; uint count; float3 way; float2 middle; };
-static Side sideOf(thread const Shape& a,float3 looks,float3 t,float3 u,float3 n) {
-  Side s;
-  s.count=0; s.way=float3(0,0,1); s.middle=0;
-  if(a.kind<BOX) {
-    // The line of a round one, on its skin.
-    if(a.kind!=CAPSULE) return s;
-    for(uint k=0;k<2;k++) {
-      float3 x=a.p+turn(a.q,corner(a,k))+looks*a.r,y=float3(dot(x,t),dot(x,u),dot(x,n));
-      if(k) s.to[0]=y; else s.from[0]=y;
-    }
-    s.count=1;
-    return s;
-  }
-  // Of the faces at the corner that is farthest that way the one that looks there most.
-  float3 l=turn(back(a.q),looks);
-  uint face=0;
-  if(a.kind==BOX) {
-    float3 g=abs(l);
-    uint k=g.x>g.y ? (g.x>g.z ? 0 : 2) : (g.y>g.z ? 1 : 2);
-    face=2*k+(l[k]>0 ? 1 : 0);
-  } else {
-    float3 c=corner(a,lowest(a,-l));
-    float most=-FAR;
-    for(uint f=0;f<a.faces;f++) {
-      float4 m=plane(a,f);
-      float x=dot(m.xyz,l);
-      if(x>most && abs(dot(m.xyz,c)-m.w)<1e-4f*(a.size.x+a.size.y+a.size.z)) { most=x; face=f; }
-    }
-  }
-  float3 m=turn(a.q,plane(a,face).xyz);
-  s.way=float3(dot(m,t),dot(m,u),dot(m,n));
-  for(uint i=0;i<a.edges && s.count<16;i++) {
-    uint4 e=edge(a,i);
-    if(e.z!=face && e.w!=face) continue;
-    float3 x=a.p+turn(a.q,corner(a,e.x)),y=a.p+turn(a.q,corner(a,e.y));
-    s.from[s.count]=float3(dot(x,t),dot(x,u),dot(x,n));
-    s.to[s.count]=float3(dot(y,t),dot(y,u),dot(y,n));
-    s.middle+=s.from[s.count].xy+s.to[s.count].xy;
-    s.count++;
-  }
-  s.middle/=float(2*max(s.count,1u));
-  return s;
-}
-// How far along the normal a face is at a place.
-static float heightOf(thread const Side& s,float2 at) {
-  float z=s.way.z;
-  if(abs(z)<0.1f) z=z<0 ? -0.1f : 0.1f;
-  return s.from[0].z-dot(s.way.xy,at-s.from[0].xy)/z;
-}
 // Places across the normal, half way along it between both, and how far these are apart there.
 struct Spots { float4 at[24]; uint count; float most; };   // none that are farther apart than that
 static void add(thread Spots& all,float2 at,float first,float second) {
-  if(first-second>all.most) return;
-  for(uint k=0;k<all.count;k++) if(distance_squared(all.at[k].xy,at)<1e-8f) return;
-  if(all.count<24) { all.at[all.count]=float4(at,0.5f*(first+second),first-second); all.count++; }
+  float gap=first-second;
+  if(gap>all.most) return;
+  uint k=0;
+  while(k<all.count && distance_squared(all.at[k].xy,at)>=1e-8f) k++;
+  if(k<all.count ? gap>=all.at[k].w : k==24) return;
+  all.at[k]=float4(at,0.5f*(first+second),gap);
+  if(k==all.count) all.count++;
 }
-// What of the edges of one face lies within the other.
-static void within(thread const Side& a,thread const Side& b,bool isFirst,thread Spots& all) {
-  for(uint i=0;i<a.count;i++) {
-    float3 p=a.from[i],d=a.to[i]-p;
-    float from=0,till=1;
-    for(uint k=0;k<b.count && from<=till;k++) {
-      float2 o=b.from[k].xy,e=b.to[k].xy-o;
-      float way=turned2(e,b.middle-o)<0 ? -1.0f : 1.0f,slack=1e-5f*(abs(e.x)+abs(e.y)),x=way*turned2(e,p.xy-o)+slack,y=x+way*turned2(e,d.xy);
-      if(x<0 && y<0) till=-1;
-      else if(x<0) from=max(from,x/(x-y));
-      else if(y<0) till=min(till,x/(x-y));
-    }
-    if(from>till) continue;
+constant float STEEP=0.1f;    // a face that looks less than this along the normal is where a body ends, and none to lie on
+constant float LEVEL=0.02f;   // one that looks at least this much along it can be one of those that touch
+// How far along n a flat one begins and ends, seen from a point in its own axes. Where it is not at all the first is more than the second.
+static float2 through(thread const Shape& a,float3 p,float3 n) {
+  float from=-FAR,till=FAR;
+  for(uint f=0;f<a.faces;f++) {
+    float4 m=plane(a,f);
+    float left=m.w-dot(m.xyz,p),along=dot(m.xyz,n);
+    if(abs(along)<STEEP) { if(left<-1e-5f-1e-6f*abs(m.w)) return float2(FAR,-FAR); }
+    else if(along>0) till=min(till,left/along);
+    else from=max(from,left/along);
+  }
+  return float2(from,till);
+}
+// Where two bodies lie on each other: at the corners of either that are over the other, and where their edges cross, as seen along the normal, which leads from the second to the first. All
+// corners and edges count that are near enough, not only those of one face: what is nearly flat has several faces, and one that lies on some of them would tip from one to the next.
+static void meet(thread const Shape& a,thread const Shape& b,float3 N,float3 t,float3 u,thread Spots& all) {
+  // In the axes of the second.
+  float4 to=back(b.q),q=times(to,a.q);
+  float3 n=turn(to,N),x=turn(to,t),y=turn(to,u),m=turn(back(q),n),middle=turn(to,a.p-b.p)-n*a.r;
+  float2 at=float2(dot(b.p,t),dot(b.p,u));
+  float base=dot(b.p,N),top=-low(b,-N)-base+all.most,bottom=low(a,N)-base-all.most;
+  uint seen=0;
+  for(uint i=0;i<a.edges;i++) {
+    uint4 e=edge(a,i);
+    if(a.faces>0 && min(dot(plane(a,e.z).xyz,m),dot(plane(a,e.w).xyz,m))>-LEVEL) continue;
+    float3 p=middle+turn(q,corner(a,e.x)),d=middle+turn(q,corner(a,e.y))-p;
+    float height=dot(p,n),more=dot(d,n);
+    if(height+min(0.0f,more)>top) continue;
     for(uint k=0;k<2;k++) {
-      float3 x=p+d*(k ? till : from);
-      float other=heightOf(b,x.xy);
-      add(all,x.xy,isFirst ? x.z : other,isFirst ? other : x.z);
+      uint c=k ? e.y : e.x;
+      float z=k ? height+more : height;
+      if(z>top || (seen>>c&1)) continue;
+      seen|=1u<<c;
+      float3 v=k ? p+d : p;
+      float2 h=through(b,v,n);
+      if(h.x<=h.y) add(all,at+float2(dot(v,x),dot(v,y)),base+z,base+z+h.y);
+    }
+    for(uint j=0;j<b.edges;j++) {
+      uint4 g=edge(b,j);
+      float3 o=corner(b,g.x),w=corner(b,g.y)-o;
+      float under=dot(o,n),rise=dot(w,n);
+      if(under+max(0.0f,rise)<bottom) continue;
+      float3 over=cross(d,w),r=o-p;
+      float by=dot(n,over);
+      if(by*by<1e-10f*dot(d,d)*dot(w,w)) continue;
+      float s=dot(n,cross(r,w))/by,f=dot(n,cross(r,d))/by;
+      if(s<0 || s>1 || f<0 || f>1 || max(dot(plane(b,g.z).xyz,n),dot(plane(b,g.w).xyz,n))<LEVEL) continue;
+      float3 v=p+d*s;
+      add(all,at+float2(dot(v,x),dot(v,y)),base+height+more*s,base+under+rise*f);
+    }
+  }
+  if(a.faces==0) return;
+  seen=0;
+  for(uint j=0;j<b.edges;j++) {
+    uint4 g=edge(b,j);
+    if(max(dot(plane(b,g.z).xyz,n),dot(plane(b,g.w).xyz,n))<LEVEL) continue;
+    for(uint k=0;k<2;k++) {
+      uint c=k ? g.y : g.x;
+      if(seen>>c&1) continue;
+      seen|=1u<<c;
+      float3 v=corner(b,c);
+      float z=dot(v,n);
+      if(z<bottom) continue;
+      float2 h=through(a,turn(back(q),v-middle),m);
+      if(h.x<=h.y) add(all,at+float2(dot(v,x),dot(v,y)),base+z+h.x,base+z);
     }
   }
 }
@@ -386,11 +388,7 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
         add(all,float2(dot(p,t),dot(p,u)),dot(p,N),dot(q,N));
       }
     }
-  } else if(b.kind>=BOX && a.kind!=BALL) {
-    Side x=sideOf(a,-N,t,u,N),y=sideOf(b,N,t,u,N);
-    within(x,y,true,all);
-    if(a.kind>=BOX) within(y,x,false,all);
-  }
+  } else if(b.kind>=BOX && a.kind!=BALL) meet(a,b,N,t,u,all);
   // Only what touches now, or will within this tick.
   float least=FAR;
   uint many=0;
@@ -489,12 +487,13 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
     // How fast they come apart when they meet: until then gravity has not pulled for all of the tick.
     float gap=x.w-moved,fast=dot(N,va+cross(wa,ra+armA)-vb-cross(wb,rb+armB)-(1-time)*(fallA-fallB));
     float3 inA=turn(to,ra),inB=turn(into,rb);
+    // The only point of a round one stays the same while it rolls.
     float best=apartAt;
     uint which=MANY;
     for(uint m=0;m<known;m++) if(!(taken>>m&1)) {
       float d=distance_squared(inA,pastA[m]);
       if(b.kind!=PLANE) d=min(d,distance_squared(inB,pastB[m]));
-      if(d<best || (known==1 && count==1)) { best=d; which=m; }
+      if(d<best || (known==1 && count==1 && a.kind<BOX)) { best=d; which=m; }
     }
     float4 push=0;
     if(which<MANY) {

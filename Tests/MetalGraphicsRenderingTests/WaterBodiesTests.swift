@@ -29,9 +29,11 @@ final class WaterBodiesTests: XCTestCase {
   }
 
   /// One that is half as heavy as water swims half under it, a heavy one lies on the ground, and one that is dropped on another one lies on it.
-  func testCratesFloatAndSinkAndMeet() throws {
+  func testCratesFloatAndSinkAndMeet() throws { try floatAndSink { try RigidWorld($0, duration: 1200) } }
+  func testTheyDoAmongManyBodies() throws { try floatAndSink { try BodyWorld($0, duration: 1200) } }
+  private func floatAndSink(_ make: ([RigidBody]) throws -> any SolidWorld) throws {
     let crates = [crate(500, [-0.5, 0.55, 0]), crate(2000, [0.5, 0.6, 0.1]), crate(300, [0.5, 1.1, 0.1], half: SIMD3(repeating: 0.1), spin: [0.5, 0, 1])]
-    let world = try RigidWorld(crates + [floorBody], duration: 1200), water = try track([2, 1.2, 1.2], 0.04, depth: 0.5, crates)
+    let world = try make(crates + [floorBody]), water = try track([2, 1.2, 1.2], 0.04, depth: 0.5, crates)
     let floats = WaterFloats(world, crates.enumerated().map { ($0, shape($1)) } + [(3, .sphere(radius: 1))], name: [1])
     let still: WaterTrack.Input = { _ in WaterInput() }
     try water.go(to: 960, floats: floats, input: still)
@@ -49,10 +51,12 @@ final class WaterBodiesTests: XCTestCase {
   }
 
   /// A world with the same bodies takes what the water did to the first one, and they go the same way.
-  func testAnotherWorldGoesTheSameWay() throws {
+  func testAnotherWorldGoesTheSameWay() throws { try sameWay { try RigidWorld($0) } }
+  func testAnotherOneOfManyBodiesDoes() throws { try sameWay { try BodyWorld($0) } }
+  private func sameWay(_ make: ([RigidBody]) throws -> any SolidWorld) throws {
     let crates = [crate(400, [0, 0.7, 0], spin: [1, 0.5, 2])], water = try track([1, 0.9, 1], 0.04, depth: 0.4, crates), still: WaterTrack.Input = { _ in WaterInput() }
-    func floats(_ world: RigidWorld) -> WaterFloats { WaterFloats(world, [(0, shape(crates[0]))], name: [1]) }
-    let first = try RigidWorld(crates + [floorBody]), second = try RigidWorld(crates + [floorBody])
+    func floats(_ world: any SolidWorld) -> WaterFloats { WaterFloats(world, [(0, shape(crates[0]))], name: [1]) }
+    let first = try make(crates + [floorBody]), second = try make(crates + [floorBody])
     try water.go(to: 240, floats: floats(first), input: still)
     let steps = water.steps, end = try first.evaluate(at: 240).bodies[0]
     try water.go(to: 240, floats: floats(second), input: still)
@@ -61,7 +65,7 @@ final class WaterBodiesTests: XCTestCase {
     XCTAssertEqual(same.position, end.position)
     XCTAssertEqual(same.rotation, end.rotation)
     // It is not where it would be without water.
-    let dry = try RigidWorld(crates + [floorBody]).evaluate(at: 240).bodies[0]
+    let dry = try make(crates + [floorBody]).evaluate(at: 240).bodies[0]
     XCTAssertGreaterThan(simd_distance(dry.position, end.position), 0.1)
   }
 }

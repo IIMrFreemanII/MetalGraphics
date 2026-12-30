@@ -71,21 +71,28 @@ final class BodyWorldTests: XCTestCase {
       XCTAssertLessThan(length(end.bodies[k + 1].velocity), 0.01, "\(k): \(bodies[k + 1].shape)")
     }
   }
-  /// Boxes that are told as hulls pile up like boxes. How high differs by a fifth with how they begin.
+  /// Boxes that are told as hulls pile up like boxes. How high a heap gets differs by a fifth with how it begins: so three of them.
   func testAHeapOfHulls() throws {
     let corners = (0..<8).map { V($0 & 1 == 0 ? -0.1 : 0.1, $0 & 2 == 0 ? -0.1 : 0.1, $0 & 4 == 0 ? -0.1 : 0.1) }
-    let boxes = Scenes.heap(600, side: 8), hulls = boxes.map { b in b.settings.mass == 0 ? b : RigidBody(shape: .convex(corners), position: b.position, rotation: b.rotation, settings: b.settings) }
-    let mixed = boxes.indices.map { $0 % 2 == 0 ? boxes[$0] : hulls[$0] }
-    func height(_ bodies: [RigidBody]) throws -> Float {
-      let world = try world(bodies), end = try world.evaluate(at: 600), n = world.numbers(at: 600)
-      XCTAssertLessThan(Float(n.sunk), 0.01 * Float(n.points))
-      XCTAssertGreaterThan(Float(n.known), 0.98 * Float(n.points))
-      XCTAssertTrue(end.bodies.dropFirst().allSatisfy { $0.position.y > 0.09 })
-      return end.bodies.map(\.position.y).reduce(0, +) / 600
+    func height(_ isHull: (Int) -> Bool) throws -> Float {
+      var sum: Float = 0
+      for seed in 1...3 {
+        let boxes = Scenes.heap(600, side: 8, seed: UInt64(seed)), bodies = boxes.indices.map { k -> RigidBody in
+          let b = boxes[k]
+          return b.settings.mass == 0 || !isHull(k) ? b : RigidBody(shape: .convex(corners), position: b.position, rotation: b.rotation, settings: b.settings)
+        }
+        let world = try world(bodies), end = try world.evaluate(at: 480), n = world.numbers(at: 480)
+        XCTAssertLessThan(Float(n.sunk), 0.01 * Float(n.points))
+        XCTAssertGreaterThan(Float(n.known), 0.98 * Float(n.points))
+        XCTAssertTrue(end.bodies.dropFirst().allSatisfy { $0.position.y > 0.09 })
+        sum += end.bodies.map(\.position.y).reduce(0, +) / 600
+      }
+      return sum / 3
     }
-    let one = try height(boxes)
-    XCTAssertEqual(try height(hulls), one, accuracy: 0.2 * one)
-    XCTAssertEqual(try height(mixed), one, accuracy: 0.2 * one)
+    let boxes = try height { _ in false }, hulls = try height { _ in true }, mixed = try height { $0 % 2 == 1 }
+    print("MEASURED \(name): \(boxes) m of boxes, \(hulls) m of hulls, \(mixed) m of both")
+    XCTAssertEqual(hulls, boxes, accuracy: 0.12 * boxes)
+    XCTAssertEqual(mixed, boxes, accuracy: 0.12 * boxes)
   }
   /// Two edges that cross hold each other: a beam lies across the edge of a roof.
   func testEdgesHold() throws {
