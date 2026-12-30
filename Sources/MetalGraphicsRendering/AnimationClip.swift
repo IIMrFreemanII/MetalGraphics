@@ -1,5 +1,6 @@
 import Compression
 import Foundation
+import MetalGraphicsGeometry
 import simd
 
 /// A shot uses the shared 120 Hz time base. Live six-second rigs can repeat
@@ -53,15 +54,25 @@ public struct AnimationClip: Codable, Sendable, Equatable {
   private let walkers: Int?
   private let joints: Int
   private var blocks = [Data]()
+  /// Where the copies of a set on the object are at each sample.
+  private struct Strewn: Codable, Sendable, Equatable {
+    /// Which of its sets, and how many copies that has.
+    let set, count: Int
+    var blocks: [Data]
+  }
+  /// Only for sets that something has moved.
+  private var strewn: [Strewn]?
   public var count: Int { transforms.count }
   public var matrixCount: Int { joints }
-  public var byteCount: Int { blocks.reduce(0) { $0 + $1.count } + transforms.count * 36 }
+  /// How many copies on the object go their own ways.
+  public var copyCount: Int { strewn?.reduce(0) { $0 + $1.count } ?? 0 }
+  public var byteCount: Int { blocks.reduce(0) { $0 + $1.count } + (strewn ?? []).reduce(0) { $1.blocks.reduce($0) { $0 + $1.count } } + transforms.count * 36 }
   public var endTick: Int { (first + count - 1) * (120 / fps) }
   public func index(at tick: Int) -> Int {
     min(count - 1, max(0, tick / (120 / fps) - first))
   }
 
-  private enum CodingKeys: String, CodingKey { case id, fps, first, meshID, transforms, looks, weights, skin, walkers, joints, blocks }
+  private enum CodingKeys: String, CodingKey { case id, fps, first, meshID, transforms, looks, weights, skin, walkers, joints, blocks, strewn }
   /// With more points than this a file has what binds them as packed numbers: as words they would take minutes.
   private static let many = 50_000
   /// Whether an app from before version 11 of scene files cannot read it.
@@ -76,6 +87,7 @@ public struct AnimationClip: Codable, Sendable, Equatable {
     walkers = try c.decodeIfPresent(Int.self, forKey: .walkers)
     joints = try c.decode(Int.self, forKey: .joints)
     blocks = try c.decode([Data].self, forKey: .blocks)
+    strewn = try c.decodeIfPresent([Strewn].self, forKey: .strewn)
     guard let skin = try c.decodeIfPresent(Data.self, forKey: .skin) else {
       weights = try c.decode([SkinWeight].self, forKey: .weights)
       return
@@ -103,6 +115,7 @@ public struct AnimationClip: Codable, Sendable, Equatable {
     try c.encodeIfPresent(walkers, forKey: .walkers)
     try c.encode(joints, forKey: .joints)
     try c.encode(blocks, forKey: .blocks)
+    try c.encodeIfPresent(strewn, forKey: .strewn)
     guard isPacked else { return try c.encode(weights, forKey: .weights) }
     let flat = weights.flatMap { w in (0..<4).map { w.joints[$0] } + (0..<4).map { w.factors[$0].bitPattern } + [w.bulge.bitPattern] }
     try c.encode(flat.withUnsafeBytes { Data($0) }.packed(), forKey: .skin)
@@ -125,9 +138,21 @@ public struct AnimationClip: Codable, Sendable, Equatable {
     guard first + count <= 600 * fps, part.mesh?.id == meshID,
       part.deformation?.walkerCount == walkers,
       part.deformation?.weights ?? [] == weights,
-      (part.deformation?.matrices.count ?? 0) == joints
+      (part.deformation?.matrices.count ?? 0) == joints, holdsCopies(of: part)
     else {
       throw StudioError.invalid("Animation changed topology or binding on \(part.name).")
+    }
+    for (n, copies) in part.copies.enumerated() {
+      let known = strewn?.firstIndex { $0.set == n }
+      guard known != nil || copies.isMoved else { continue }
+      let now = try copies.places.data.packed()
+      if let known {
+        strewn![known].blocks.append(now)
+        continue
+      }
+      // So far they were where they had been put.
+      let before = count == 0 ? [] : Array(repeating: try copies.atRest.places.data.packed(), count: count)
+      strewn = (strewn ?? []) + [Strewn(set: n, count: copies.places.count, blocks: before + [now])]
     }
     if let d = part.deformation {
       let raw = d.matrices.withUnsafeBytes { Data($0) }
@@ -146,10 +171,18 @@ public struct AnimationClip: Codable, Sendable, Equatable {
     transforms.append(part.transform)
   }
 
+  /// Whether an object has the copies of which this knows the ways.
+  private func holdsCopies(of part: SceneObject) -> Bool {
+    (strewn ?? []).allSatisfy { part.copies.indices.contains($0.set) && part.copies[$0.set].places.count == $0.count }
+  }
+  /// Its object has lost its copies.
+  mutating func forgetCopies() { strewn = nil }
+
   func validate(_ part: SceneObject) throws {
     guard ShotTiming.rates.contains(fps), (0...600 * fps).contains(first), count > 0,
       count <= 600 * fps + 1 - first, part.mesh?.id == meshID,
       part.physics.map({ $0.mass == 0 && $0.joints.isEmpty }) ?? true, part.assembly == nil, part.rig == nil, part.generator == nil,
+      holdsCopies(of: part), (strewn ?? []).allSatisfy({ $0.blocks.count == count }),
       transforms.allSatisfy({ t in
         t.position.isFiniteVector && t.scale.isFiniteVector && t.rotation.isFiniteVector
           && t.scale.x != 0 && t.scale.y != 0 && t.scale.z != 0
@@ -195,7 +228,21 @@ public struct AnimationClip: Codable, Sendable, Equatable {
     return VertexMotion(weights: weights, matrices: matrices, paintID: id, walkerCount: walkers)
   }
 
-  public func apply(_ part: inout SceneObject, index: Int, motion: VertexMotion?) throws {
+  /// The copies on its object as they are at a sample, or nil where none of them goes its own way.
+  public func copies(at index: Int, of part: SceneObject) throws -> [ObjectCopies]? {
+    guard let strewn else { return nil }
+    guard transforms.indices.contains(index), holdsCopies(of: part) else { throw StudioError.invalid("The animation needs its original copies.") }
+    var copies = part.copies
+    for set in strewn {
+      guard set.blocks.indices.contains(index), let places = CopyPlaces(try set.blocks[index].unpacked(), names: copies[set.set].places.names),
+            places.count == set.count else { throw StudioError.invalid("Corrupt places of copies.") }
+      copies[set.set] = copies[set.set].moved(to: places)
+    }
+    return copies
+  }
+
+  /// `motion` and `copies` are what this has for the sample. Without `copies` those on the object stay where they were put.
+  public func apply(_ part: inout SceneObject, index: Int, motion: VertexMotion?, copies: [ObjectCopies]? = nil) throws {
     guard part.mesh?.id == meshID, transforms.indices.contains(index) else {
       throw StudioError.invalid("The animation needs its original mesh.")
     }
@@ -208,6 +255,7 @@ public struct AnimationClip: Codable, Sendable, Equatable {
     if let looks, looks.count > 1 { looks[index].apply(&part.material) }
     part.driven = looks.flatMap { $0.count > 1 ? $0[index].driven : $0.first?.driven }
     part.deformation = motion
+    if let copies { part.copies = copies }
     part.clip = nil
   }
 }
@@ -216,6 +264,7 @@ extension SceneObject {
   /// From now on it goes its way along the track. What others lay on before pushes them then; what was loose is moved by nothing else any more.
   public mutating func installClip(_ track: AnimationClip) throws {
     generator = nil
+    copies = copies.map(\.atRest)
     if physics?.mass != 0 || physics?.joints.isEmpty == false { physics = nil }
     rig = nil
     assembly = nil

@@ -97,6 +97,31 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
     return CopyPlaces(positions: at, turns: turned, names: names)
   }
 
+  /// The same copies on their way from here to where `there` has them, of which `part` is behind them. They go straight and turn the shorter way round.
+  public func toward(_ there: CopyPlaces, _ part: Float) -> CopyPlaces {
+    precondition(there.count == count)
+    guard part > 0 else { return self }
+    var at = [SIMD3<Float>](), turned = [SIMD4<Float>]()
+    at.reserveCapacity(count)
+    turned.reserveCapacity(count)
+    for i in positions.indices {
+      let a = turns[i], b = dot(a, there.turns[i]) < 0 ? -there.turns[i] : there.turns[i], q = a + (b - a) * part
+      at.append(positions[i] + (there.positions[i] - positions[i]) * part)
+      turned.append(a == b ? a : q * (length(a) / max(length(q), 1e-20)))
+    }
+    return CopyPlaces(positions: at, turns: turned, names: names)
+  }
+
+  /// Whether no copy is farther than `most` metres from where `there` has it, nor turned by more than what moves a point one or two metres off as far.
+  public func isNear(_ there: CopyPlaces, _ most: Float) -> Bool {
+    guard there.count == count else { return false }
+    for i in positions.indices {
+      // A turn and the one with the other sign are the same.
+      guard distance(positions[i], there.positions[i]) <= most, min(distance(turns[i], there.turns[i]), distance(turns[i], -there.turns[i])) <= most else { return false }
+    }
+    return true
+  }
+
   /// First `b`, then `a`.
   static func product(_ a: SIMD4<Float>, _ b: SIMD4<Float>) -> SIMD4<Float> {
     let u = SIMD3(a.x, a.y, a.z), v = SIMD3(b.x, b.y, b.z)
@@ -200,17 +225,20 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
   private enum Key: String, CodingKey { case count, data, names }
 
   /// Seven numbers for each copy, little-endian: written out they would take five times the room.
-  public init(from decoder: any Decoder) throws {
-    let c = try decoder.container(keyedBy: Key.self)
-    let count = try c.decode(Int.self, forKey: .count), data = try c.decode(Data.self, forKey: .data)
-    guard count >= 0, count <= data.count, data.count == 28 * count else {
-      throw DecodingError.dataCorruptedError(forKey: .data, in: c, debugDescription: "The places of the copies are damaged.")
+  public var data: Data {
+    var words = [UInt32]()
+    words.reserveCapacity(7 * count)
+    for i in positions.indices {
+      for k in 0..<3 { words.append(positions[i][k].bitPattern.littleEndian) }
+      for k in 0..<4 { words.append(turns[i][k].bitPattern.littleEndian) }
     }
-    (positions, turns, names) = ([], [], [])
-    if let called = try c.decodeIfPresent(Data.self, forKey: .names) {
-      guard called.count == 4 * count else { throw DecodingError.dataCorruptedError(forKey: .names, in: c, debugDescription: "The places of the copies are damaged.") }
-      called.withUnsafeBytes { raw in names = (0..<count).map { UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4 * $0, as: UInt32.self)) } }
-    }
+    return words.withUnsafeBytes { Data($0) }
+  }
+  /// From what `data` gave. Nil when that is damaged.
+  public init?(_ data: Data, names: [UInt32] = []) {
+    let count = data.count / 28
+    guard data.count == 28 * count, names.isEmpty || names.count == count else { return nil }
+    (positions, turns, self.names) = ([], [], names)
     positions.reserveCapacity(count)
     turns.reserveCapacity(count)
     data.withUnsafeBytes { raw in
@@ -220,19 +248,24 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
         turns.append([value(i + 3), value(i + 4), value(i + 5), value(i + 6)])
       }
     }
-    guard isFinite else { throw DecodingError.dataCorruptedError(forKey: .data, in: c, debugDescription: "The places of the copies are damaged.") }
+    guard isFinite else { return nil }
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: Key.self)
+    let count = try c.decode(Int.self, forKey: .count), data = try c.decode(Data.self, forKey: .data), called = try c.decodeIfPresent(Data.self, forKey: .names)
+    func damaged(_ key: Key) -> any Error { DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "The places of the copies are damaged.") }
+    guard count >= 0, count <= data.count, data.count == 28 * count else { throw damaged(.data) }
+    guard called.map({ $0.count == 4 * count }) ?? true else { throw damaged(.names) }
+    let names = called.map { $0.withUnsafeBytes { raw in (0..<count).map { UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4 * $0, as: UInt32.self)) } } } ?? []
+    guard let made = CopyPlaces(data, names: names) else { throw damaged(.data) }
+    self = made
   }
 
   public func encode(to encoder: any Encoder) throws {
-    var words = [UInt32]()
-    words.reserveCapacity(7 * count)
-    for i in positions.indices {
-      for k in 0..<3 { words.append(positions[i][k].bitPattern.littleEndian) }
-      for k in 0..<4 { words.append(turns[i][k].bitPattern.littleEndian) }
-    }
     var c = encoder.container(keyedBy: Key.self)
     try c.encode(count, forKey: .count)
-    try c.encode(words.withUnsafeBytes { Data($0) }, forKey: .data)
+    try c.encode(data, forKey: .data)
     if !names.isEmpty, encoder.userInfo[Self.leavesNamesOut] == nil { try c.encode(names.map(\.littleEndian).withUnsafeBytes { Data($0) }, forKey: .names) }
   }
 }

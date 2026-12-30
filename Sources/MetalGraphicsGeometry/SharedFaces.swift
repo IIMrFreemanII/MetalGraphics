@@ -9,7 +9,7 @@ public enum SharedFaces {
     public var indices: [UInt32]
     /// From its own space to the one that all are in. It may stretch and mirror.
     public var place: simd_float4x4
-    /// How far off something may be, in metres, that still counts as lying against it. Of two things the smaller of both counts.
+    /// How far off something may be, in metres, that still counts as lying against it. Of two things the smaller of both counts. What has no finite one shares nothing.
     public var gap: Float
     public init(positions: [SIMD3<Float>], indices: [UInt32], place: simd_float4x4 = matrix_identity_float4x4, gap: Float = 0.001) {
       self.positions = positions

@@ -30,8 +30,16 @@ public struct ObjectCopies: Codable, Equatable, Sendable {
     precondition(places.count == self.places.count)
     return ObjectCopies(self, places, moves: UUID())
   }
+  /// Whether these are the same copies, though maybe somewhere else.
+  public func isSame(as other: ObjectCopies) -> Bool { id == other.id }
+  /// The same copies on their way from here to where `there` has them a moment later.
+  func toward(_ there: ObjectCopies, _ part: Float) -> ObjectCopies { self == there || there.places.count != places.count ? self : moved(to: places.toward(there.places, part)) }
+  /// Whether something has moved them from where they were put.
+  public var isMoved: Bool { moves != nil }
   /// They where they were put.
   public var atRest: ObjectCopies { rest.map { ObjectCopies(self, $0, moves: nil) } ?? self }
+  /// From now on they are where something has moved them to.
+  public var settled: ObjectCopies { isMoved ? ObjectCopies(of: of, places: places) : self }
 
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: Key.self)
@@ -175,6 +183,7 @@ extension RenderScene {
       }
     }
     objects[index].bakeOperations()
+    objects[index].clip?.forgetCopies()
     objects.insert(contentsOf: made, at: index + 1)
     return made.map(\.id)
   }

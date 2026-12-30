@@ -420,4 +420,17 @@ public struct PieceWays: Sendable {
     }
     return made
   }
+  /// Whether no number of the matrices differs by more than `most`.
+  public static func areNear(_ a: [simd_float4x4], _ b: [simd_float4x4], _ most: Float) -> Bool {
+    guard a.count == b.count else { return false }
+    for i in a.indices { for k in 0..<4 where simd_abs(a[i][k] - b[i][k]).max() > most { return false } }
+    return true
+  }
+  /// Every point goes straight from where one set of matrices has it to where another has it.
+  public static func between(_ a: [simd_float4x4], _ b: [simd_float4x4], _ part: Float) -> [simd_float4x4] {
+    precondition(a.count == b.count)
+    var made = a
+    for i in made.indices { for k in 0..<4 { made[i][k] += (b[i][k] - made[i][k]) * part } }
+    return made
+  }
 }

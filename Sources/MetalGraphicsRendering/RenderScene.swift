@@ -597,6 +597,7 @@ public struct RenderScene: Equatable, Sendable {
   private var pushesOrBreaks: Bool {
     let asShown = bodies?.asShown == true, copied = asShown ? Set(objects.lazy.flatMap { $0.copies.map(\.of) }) : []
     return objects.contains { object in
+      if object.clip.map({ $0.copyCount > 0 }) == true { return true }
       guard let physics = object.physics else { return false }
       return physics.proxy == .exact || asShown && physics.proxy == .automatic && object.mesh != nil || physics.pieces == true || physics.bond?.tension != nil || object.movesByItself
         || copied.contains(object.id)

@@ -115,6 +115,49 @@ final class ObjectPiecesTests: ScenePixelsTestCase {
     }
   }
 
+  /// While a shutter is open pieces and copies go straight from one tick to the next.
+  func testTheyGoStraightBetweenTwoTicks() throws {
+    let (object, pieces, middles, turns) = try wall([1.5, 0.7, -1.1])
+    func shown(_ t: Float) -> SceneObject {
+      var out = object
+      pieces.show(on: &out, zip(middles, moved).map { SIMD4($0 + t * $1.by, 1) }, zip(turns, moved).map { (simd_quatf(angle: 0.1 * t * $1.turn.angle, axis: $1.turn.axis) * $0).vector })
+      return out
+    }
+    let a = shown(0), b = shown(1), between = a.toward(b, 0.25), mesh = try XCTUnwrap(a.mesh)
+    XCTAssertEqual(between.mesh?.id, mesh.id)
+    XCTAssertEqual(a.toward(b, 0).deformation, a.deformation)
+    for i in mesh.positions.indices {
+      let from = a.deformation!.vertex(i, of: mesh).position, to = b.deformation!.vertex(i, of: mesh).position, at = between.deformation!.vertex(i, of: mesh).position
+      XCTAssertGreaterThan(distance(from, to), 0.1)
+      XCTAssertLessThan(distance(at, from + (to - from) * 0.25), 1e-6)
+    }
+    // By less than anybody could see it is where it was.
+    XCTAssertTrue(a.isNear(a.toward(b, 1e-6)))
+    XCTAssertFalse(a.isNear(a.toward(b, 0.01)))
+    XCTAssertFalse(a.isNear(object), "One that is not shown by its pieces is another.")
+    var gone = a
+    gone.go(as: b)
+    XCTAssertEqual(gone.deformation, b.deformation)
+    // Copies keep their size, and take the shorter way round.
+    var rest = CopyPlaces()
+    rest.add([1, 2, 3], simd_quatf(angle: 3, axis: [0, 1, 0]), size: 0.5)
+    rest.add([-1, 0, 0], simd_quatf(angle: 0.4, axis: [1, 0, 0]), size: 2)
+    var later = CopyPlaces()
+    later.add([1, 0, 3], simd_quatf(angle: -3, axis: [0, 1, 0]), size: 0.5)
+    later.add([-1, 0, 0], simd_quatf(angle: 0.4, axis: [1, 0, 0]), size: 2)
+    var owner = SceneObject(shape: .cube), there = owner
+    owner.copies = [ObjectCopies(of: UUID(), places: rest)]
+    there.copies = [owner.copies[0].moved(to: later)]
+    let half = owner.toward(there, 0.5).copies[0]
+    XCTAssertTrue(half.isSame(as: owner.copies[0]))
+    XCTAssertEqual(half.atRest, owner.copies[0])
+    XCTAssertEqual(half.places.positions, [[1, 1, 3], [-1, 0, 0]])
+    XCTAssertEqual(half.places.size(0), 0.5, accuracy: 1e-6)
+    XCTAssertEqual(abs(half.places.turn(0).act([1, 0, 0]).x), 1, accuracy: 1e-6)
+    XCTAssertEqual(half.places.turns[1], rest.turns[1])
+    XCTAssertEqual(owner.toward(owner, 0.5).copies, owner.copies)
+  }
+
   func testPiecesThatShareCornersAreParted() throws {
     // Two boxes that touch at an edge, whose corners there are the same vertices.
     let two = try boxes([([-0.5, 0, 0], [0.5, 0.5, 0.5]), ([0.5, 1, 0], [0.5, 0.5, 0.5])])
