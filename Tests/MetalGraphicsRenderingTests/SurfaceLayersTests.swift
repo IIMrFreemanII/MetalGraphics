@@ -13,6 +13,12 @@ final class SurfaceLayersTests: XCTestCase {
     return finish
   }
 
+  func testTheStepsOfAProgramKnowSocketsByNumbers() {
+    for (name, number) in ["baseColor": 0, "roughness": 1, "metallic": 2, "emission": 3, "strength": 4] { XCTAssertEqual(SceneMaterial.step(for: name), number, name) }
+    for socket in SurfaceLayers.sockets { XCTAssertEqual(SceneMaterial.step(for: socket.name), socket.isInRows ? socket.number : nil, socket.name) }
+    XCTAssertNil(SceneMaterial.step(for: "nothing"))
+  }
+
   func testEverySocketHasItsNumberAndItsName() throws {
     XCTAssertEqual(SurfaceLayers.sockets.map(\.number), Array(16..<39))
     XCTAssertEqual(Set(SurfaceLayers.sockets.map(\.name)).count, 23)
