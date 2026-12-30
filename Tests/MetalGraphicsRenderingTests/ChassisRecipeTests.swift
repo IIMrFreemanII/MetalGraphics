@@ -10,7 +10,7 @@ final class ChassisRecipeTests: XCTestCase {
   private static let names = ["fl", "fr", "rl", "rr"]
 
   /// What a test changes about the car.
-  private struct Car {
+  struct Car {
     var origin: SIMD3<Float> = [0, 0.2, 0]
     var shift: SIMD3<Float> = .zero
     var yaw: Float = 0
@@ -31,7 +31,7 @@ final class ChassisRecipeTests: XCTestCase {
   }
 
   /// A car of boxes, x forwards, y up, z to the right, the front axle at x = 0 and the rear one at -2.3, on the floor.
-  private func car(_ c: Car = Car()) -> Assembly {
+  static func car(_ c: Car = Car()) -> Assembly {
     let o = c.origin, half: Float = 0.68
     var nodes = [AssemblyNode]()
     var corners = [MachinePart]()
@@ -113,7 +113,7 @@ final class ChassisRecipeTests: XCTestCase {
 
   private let root = SceneObject(shape: .cube)
   private func pose(_ c: Car = Car(), _ overrides: [String: Float] = [:]) throws -> AssemblyPose {
-    let definition = try AssemblyDefinition(source: "", recipe: car(c))
+    let definition = try AssemblyDefinition(source: "", recipe: Self.car(c))
     return try AssemblyPose(AssemblyInstance(definition, overrides: overrides), root: root)
   }
   private func vehicle(_ pose: AssemblyPose, at tick: Int) throws -> MachineState.Vehicle {
@@ -179,7 +179,7 @@ final class ChassisRecipeTests: XCTestCase {
   func testItCanStartRolling() throws {
     var c = Car()
     c.speed = 15
-    let definition = try AssemblyDefinition(source: "", recipe: car(c)), bodies = try XCTUnwrap(definition.machine?.model.bodies)
+    let definition = try AssemblyDefinition(source: "", recipe: Self.car(c)), bodies = try XCTUnwrap(definition.machine?.model.bodies)
     let wheels = -15 / Double(Self.radius)
     for name in Self.names.map({ "wheel " + $0 }) + ["carrier", "out l", "out r"] {
       XCTAssertEqual(try XCTUnwrap(bodies.first { $0.name == name }).speed, wheels, accuracy: 1e-3, name)
@@ -308,7 +308,7 @@ final class ChassisRecipeTests: XCTestCase {
   /// The car in a scene: moved, and turned so that it looks along -z.
   private func placed(_ c: Car = Car(speed: 8, bumper: true)) throws -> SceneObject {
     var o = SceneObject(shape: .cube, name: "Car", transform: SceneTransform(position: [3, 0, 5], rotation: [0, 90, 0]))
-    o.assembly = try AssemblyInstance(AssemblyDefinition(source: "", recipe: car(c)))
+    o.assembly = try AssemblyInstance(AssemblyDefinition(source: "", recipe: Self.car(c)))
     return o
   }
   private func crate(_ name: String, _ at: SIMD3<Float>, mass: Float = 10) -> SceneObject {
@@ -469,7 +469,7 @@ final class ChassisRecipeTests: XCTestCase {
     func refused(_ expected: String, _ change: (inout Car) -> Void, line: UInt = #line) {
       var c = Car()
       change(&c)
-      XCTAssertThrowsError(try AssemblyDefinition(source: "", recipe: car(c)), line: line) {
+      XCTAssertThrowsError(try AssemblyDefinition(source: "", recipe: Self.car(c)), line: line) {
         XCTAssertTrue($0.localizedDescription.contains(expected), $0.localizedDescription, line: line)
       }
     }
@@ -526,7 +526,7 @@ final class ChassisRecipeTests: XCTestCase {
 
   func testTheTubesOfAFrameAreHeardInTheWind() throws {
     func voice(_ extra: [MachinePart]) throws -> MachineVoice {
-      let definition = try AssemblyDefinition(source: "", recipe: car(Car(extra: extra)))
+      let definition = try AssemblyDefinition(source: "", recipe: Self.car(Car(extra: extra)))
       return try XCTUnwrap(definition.machine).model.voice
     }
     XCTAssertNil(try voice([]).tubes)
@@ -550,7 +550,7 @@ final class ChassisRecipeTests: XCTestCase {
 
   func testTheBoxOfAPartIsWhereItsMachineIs() throws {
     // The frame lies 0.2 m up and the machine's space begins there.
-    let definition = try AssemblyDefinition(source: "", recipe: car())
+    let definition = try AssemblyDefinition(source: "", recipe: Self.car())
     let boxes = definition.machineBounds(of: ["tyre fr", "tyre rl", "nothing"])
     XCTAssertEqual(Set(boxes.keys), ["tyre fr", "tyre rl"])
     let right = try XCTUnwrap(boxes["tyre fr"]), left = try XCTUnwrap(boxes["tyre rl"])
@@ -560,7 +560,7 @@ final class ChassisRecipeTests: XCTestCase {
   }
 
   func testAVehiclesRecipeIsSavedAsItIs() throws {
-    let definition = try AssemblyDefinition(source: "", recipe: car(Car(tilted: true)))
+    let definition = try AssemblyDefinition(source: "", recipe: Self.car(Car(tilted: true)))
     let again = try JSONDecoder().decode(AssemblyDefinition.self, from: JSONEncoder().encode(definition))
     XCTAssertEqual(again.recipe, definition.recipe)
     XCTAssertEqual(again, definition)

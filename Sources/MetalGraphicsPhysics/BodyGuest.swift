@@ -54,6 +54,12 @@ public struct BodyGuest {
     (self.bodies, self.passes, self.mass, self.inertia, self.center, self.turn, self.solver) = (bodies, passes, mass, inertia, center, turn, solver)
   }
 
+  /// How hard something is to turn around the axes that it turns evenly about, and how these are turned in the axes of `inertia`, in kg·m².
+  public static func axes(of inertia: simd_double3x3) -> (inertia: SIMD3<Double>, turn: simd_quatd) {
+    let (sizes, axes) = RigidInput.principal(inertia)
+    return (sizes, simd_quatd(axes).normalized)
+  }
+
   func isValid(among all: [RigidBody]) -> Bool {
     !bodies.isEmpty && Set(bodies).count == bodies.count && passes.allSatisfy(all.indices.contains) && passes.isDisjoint(with: bodies)
       && bodies.allSatisfy { all.indices.contains($0) && all[$0].settings.mass > 0 && all[$0].settings.joints.isEmpty && all[$0].settings.bond == nil }

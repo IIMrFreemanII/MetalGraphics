@@ -6,6 +6,8 @@ import simd
 ///
 /// Reading a tick far ahead can take longer than a frame has. With `patience` the machine then goes on in the
 /// background, and shows the last tick it has until it arrives.
+///
+/// A vehicle that is `led` does not go on by itself: whoever works out what it runs into takes it from tick to tick with `go`.
 public final class MachineRun: @unchecked Sendable {
   /// Ticks of the time line in a second.
   public static let rate = 120.0
@@ -38,12 +40,18 @@ public final class MachineRun: @unchecked Sendable {
   private var heeded = [MachineSign](), tap: MachineTap?, told = [Int: MachineTold](), turns = [Int]()
   /// The controls that what it does depends on, and those that it only looks or sounds by.
   private let felt, shown: [Int]
+  /// What others did to it on the way from each tick to the next, as far as it was led. Nil for one that goes on by itself.
+  private var blows: [MachineBlow]?
+  /// All that a vehicle weighs, in kg, where the middle of that is and how hard it is to turn about it, in the space of its frame as it is drawn. Nil for what does not drive.
+  public let whole: (mass: Double, center: SIMD3<Double>, inertia: simd_double3x3)?
 
-  public init(_ model: MachineModel, controls: Controls? = nil) throws {
+  public init(_ model: MachineModel, controls: Controls? = nil, led: Bool = false) throws {
     self.model = model
+    blows = led ? [] : nil
     solver = try MachineGroup(model)
     width = max(1, model.controls.count)
     size = solver.stateSize
+    whole = solver.chassis?.whole
     felt = model.controls.indices.filter { !model.drawn.contains($0) }
     shown = model.drawn
     breathes = model.couplings.contains { if case .cylinder = $0 { true } else { false } }
@@ -79,14 +87,46 @@ public final class MachineRun: @unchecked Sendable {
         }
         guard felt.allSatisfy({ scratch[$0] == old[$0] }) else {
           // The state at this tick came from the controls before it; only the first tick's also comes from its own.
-          count = tick == 0 ? 0 : tick + 1
-          turns.append(tick)
-          for k in told.keys where k >= tick { told[k] = nil }
+          cut(to: tick == 0 ? 0 : tick + 1, from: tick)
           if count > 0 { for i in 0..<width { old[i] = scratch[i] } }
-          trail = trail?.cut(after: count - 1)
           break
         }
       }
+    }
+  }
+  /// Only so many ticks are still known, for from one on it goes another way.
+  private func cut(to known: Int, from tick: Int) {
+    count = known
+    turns.append(tick)
+    for k in told.keys where k >= tick { told[k] = nil }
+    trail = trail?.cut(after: count - 1)
+    if let had = blows { blows!.removeLast(max(0, had.count - tick)) }
+  }
+
+  /// Takes a vehicle that is led from a tick to the next, with what others did to it on that way. When it has been there already, it was told the same then, and there is nothing to do.
+  public func go(from tick: Int, with blow: MachineBlow) {
+    lock.withLock {
+      guard blows != nil else { return }
+      if count == 0 { advance() }
+      guard tick == count - 1 else { return }
+      blows!.append(blow)
+      advance()
+    }
+  }
+  /// What others did to it from this tick on is no longer so.
+  public func forget(after tick: Int) { lock.withLock { if blows != nil, count > tick + 1 { cut(to: tick + 1, from: tick) } } }
+  /// How a vehicle goes at a tick, taken as one thing. Nil for a tick that it has not got to, and for what does not drive.
+  public func motion(at tick: Int) -> MachineMotion? {
+    lock.withLock {
+      if count == 0 { advance() }
+      guard let chassis = solver.chassis, tick >= 0, tick < count else { return nil }
+      solver.load(from: states[tick / block] + (tick % block) * size)
+      var motion = chassis.motion
+      // In the seconds of the time line.
+      let pace = pace(tick)
+      motion.speed *= pace
+      motion.spin *= pace
+      return motion
     }
   }
 
@@ -103,7 +143,7 @@ public final class MachineRun: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     let limit = patience.map { DispatchTime.now().uptimeNanoseconds + UInt64($0 * 1e9) }
-    while count <= tick {
+    while count <= tick, goesOn {
       advance()
       if let limit, count <= tick, DispatchTime.now().uptimeNanoseconds > limit {
         goal = tick
@@ -120,6 +160,7 @@ public final class MachineRun: @unchecked Sendable {
     solver.load(from: states[shown / block] + (shown % block) * size)
     if part > 0, shown == tick {
       take(inputs[shown / block] + (shown % block) * width)
+      feel(shown)
       solver.advance(seconds(), part: part)
     }
     return (solver.read(), shown)
@@ -238,8 +279,18 @@ public final class MachineRun: @unchecked Sendable {
     }
   }
 
+  /// Whether it may go on to the next tick by itself: one that is led only gets to the first.
+  private var goesOn: Bool { count == 0 || blows == nil }
+  /// What others do to it in the tick after this one, as its solver takes it. With slow motion its own seconds are longer, and so its speeds are higher than what the others see.
+  private func feel(_ tick: Int) {
+    guard let blows else { return }
+    guard tick < blows.count, blows[tick] != .none else { solver.chassis?.others = nil; return }
+    let b = blows[tick], long = seconds(), push = 1 / (scale * long)
+    solver.chassis?.others = (b.impulse * push, b.twist * push, b.shift / long, b.turn / long)
+  }
   /// Goes on from a tick to the next, and gives what burns in the exhaust at both.
   @discardableResult private func run(from tick: Int) -> (before: AfterBurn, after: AfterBurn)? {
+    feel(tick)
     _ = solver.takeSpent()
     solver.advance(seconds())
     guard breathes else { return nil }
@@ -248,9 +299,9 @@ public final class MachineRun: @unchecked Sendable {
     return (burns[tick], next)
   }
   /// The machine's own seconds from the tick before to this one.
-  private func long(_ tick: Int) -> Double {
-    (model.timeScale.map { min(1, max(0.0001, inputs[(tick - 1) / block][((tick - 1) % block) * width + $0])) } ?? 1) / Self.rate
-  }
+  private func long(_ tick: Int) -> Double { pace(tick - 1) / Self.rate }
+  /// How many seconds of its own pass in one of the time line after a tick.
+  private func pace(_ tick: Int) -> Double { model.timeScale.map { min(1, max(0.0001, inputs[tick / block][(tick % block) * width + $0])) } ?? 1 }
   /// What burns in the exhaust at a tick, for tests: whether a bang began since the one before, the kg of mixture that wait, how many K the pipe has, and the kg of the last bang.
   package func burnt(_ tick: Int) -> (new: Bool, waits: Float, warmth: Float, kg: Float) {
     lock.withLock { (tick > 0 && burns[tick].begins(within: long(tick)), burns[tick].waits, burns[tick].warmth, burns[tick].burnt) }
@@ -279,6 +330,7 @@ public final class MachineRun: @unchecked Sendable {
         if tap != nil { tap = MachineTap(heeded, in: fresh) }
       }
       used = true
+      solver.chassis?.others = nil
       take(mine)
       let running = model.running.map { mine[$0] > 0.5 } ?? true
       solver.reset(running: running)

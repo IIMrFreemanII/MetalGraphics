@@ -41,8 +41,11 @@ public struct SceneSurroundings: Equatable, Sendable {
   /// What goes off among the loose things. Without any there is none.
   var bursts = [MachineBurst]()
   var path: DrivePath?
+  /// Whether the vehicle goes among the scene's solid bodies (`VehicleGuest`), for some of them its own solver cannot take, as what is held together or hangs on joints. Then none of the loose
+  /// things is its own.
+  public private(set) var isAmongBodies = false
   public init() {}
-  public var isEmpty: Bool { ground.isEmpty && loose.isEmpty && path == nil }
+  public var isEmpty: Bool { ground.isEmpty && loose.isEmpty && path == nil && !isAmongBodies }
   /// What it stands on, and what it moves.
   public var groundIDs: Set<UUID> { Set(ground.map(\.id)) }
   public var looseIDs: Set<UUID> { Set(loose.map(\.id)) }
@@ -50,11 +53,18 @@ public struct SceneSurroundings: Equatable, Sendable {
   /// The vehicle whose surroundings the loose things of a scene are: the first one. All vehicles stand on the ground.
   public static func host(_ objects: [SceneObject]) -> UUID? { objects.first { $0.assembly?.definition.isVehicle == true }?.id }
   /// The loose things that a scene's first vehicle has, and the rigid bodies no longer: shapes of their own with a mass, which
-  /// hang on no joint and are not held together with others. What a scene with a workcell has loose stays with its hand.
-  public static func loose(in objects: [SceneObject]) -> Set<UUID> {
-    guard host(objects) != nil, !objects.contains(where: { $0.rig?.kind == .workcell }) else { return [] }
+  /// hang on no joint and are not held together with others. What a scene with a workcell has loose stays with its hand. It has none of them where it goes among the solid bodies itself: `bodies`
+  /// is how the scene has these.
+  public static func loose(in objects: [SceneObject], _ bodies: BodySettings? = nil) -> Set<UUID> {
+    guard host(objects) != nil, !objects.contains(where: { $0.rig?.kind == .workcell }), !goesAmong(bodies, objects) else { return [] }
     let held = held(objects)
     return Set(objects.lazy.filter { $0.physics?.mass != 0 && takes($0, held) }.map(\.id))
+  }
+  /// Whether the first vehicle of a scene goes among its solid bodies: when these are worked out as they are drawn, and one of them is more than its own solver takes.
+  public static func goesAmong(_ bodies: BodySettings?, _ objects: [SceneObject]) -> Bool {
+    guard bodies?.asShown == true, let host = host(objects), !objects.contains(where: { $0.rig?.kind == .workcell }) else { return false }
+    let held = held(objects)
+    return objects.contains { $0.id != host && $0.physics != nil && (!takes($0, held) || !$0.copies.isEmpty) }
   }
   /// What joints hang on.
   private static func held(_ objects: [SceneObject]) -> Set<UUID> { objects.reduce(into: []) { all, o in o.physics?.joints.forEach { all.insert($0.target) } } }
@@ -86,11 +96,12 @@ public struct SceneSurroundings: Equatable, Sendable {
   /// Says what a vehicle cannot have around it.
   public func validate() throws { try VehiclePlace(root: .init(), drawn: Frame(.zero, degrees: .zero)).world(self)?.validate() }
 
-  /// What `vehicle` finds. Things that hang on joints are the rigid bodies' own.
-  public init(of vehicle: SceneObject, in objects: [SceneObject]) {
+  /// What `vehicle` finds. Things that hang on joints are the rigid bodies' own, and all are where it goes among those.
+  public init(of vehicle: SceneObject, in objects: [SceneObject], _ bodies: BodySettings? = nil) {
     guard vehicle.assembly?.definition.isVehicle == true else { return }
     path = vehicle.path.flatMap { $0.points.count > 1 ? $0 : nil }
-    let held = Self.held(objects), mine = Self.host(objects) == vehicle.id ? Self.loose(in: objects) : []
+    let isHost = Self.host(objects) == vehicle.id, held = Self.held(objects), mine = isHost ? Self.loose(in: objects, bodies) : []
+    isAmongBodies = isHost && Self.goesAmong(bodies, objects)
     for o in objects {
       guard let p = o.physics, p.mass == 0 ? Self.takes(o, held) : mine.contains(o.id) else { continue }
       let thing = Thing(id: o.id, name: o.name, shape: o.shape, mesh: o.mesh, transform: o.transform, physics: p)

@@ -670,7 +670,7 @@ public final class AssemblyPose {
   private var part = 0.0
   /// What a vehicle finds around it, and where it stood when its machine began.
   public let surroundings: SceneSurroundings
-  private let stood: VehiclePlace?
+  let stood: VehiclePlace?
   /// Where the loose things around it are now, in the scene, by their object.
   public private(set) var strewn = [UUID: (position: SIMD3<Float>, rotation: SIMD3<Float>)]()
   /// Where they are at any tick that its machine has got to, without posing it there. Nil for a later one.
@@ -717,7 +717,7 @@ public final class AssemblyPose {
       if let old, let past = old.run, old.instance.definition == definition, old.fits(surroundings, at: root.transform) { run = past } else {
         var model = build.model
         model.world = try stood?.world(surroundings)
-        run = try MachineRun(model)
+        run = try MachineRun(model, led: surroundings.isAmongBodies)
       }
       steering = old?.steering ?? [:]
       run!.steer(Self.controls(instance, curves, steering))
