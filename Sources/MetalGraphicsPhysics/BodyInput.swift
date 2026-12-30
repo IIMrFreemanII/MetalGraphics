@@ -36,6 +36,8 @@ struct BodyInput {
   let count, first: Int
   /// The groups that are held together.
   let bonds: [UUID]
+  /// The bodies that stand for those that have a solver of their own.
+  let guests: Range<Int>
   /// How they begin.
   let state: [R4]
   let dims: [R4], tags: [U4], geometry: [R4]
@@ -57,14 +59,16 @@ struct BodyInput {
   /// What hangs together by ties at tick 0. Nil without ties.
   let wholes: BodyWholes?
 
-  init(_ bodies: [RigidBody], ties: [BodyTie] = []) throws {
-    // What a joint takes, or a group, no tie holds.
-    let ids = Dictionary(bodies.enumerated().map { ($1.id, $0) }) { a, _ in a }
-    let free = ties.isEmpty ? [] : RigidInput.jointed(bodies, ids).union(bodies.indices.filter { bodies[$0].settings.bond.map { $0.tension == nil } == true && bodies[$0].settings.mass > 0 })
+  init(_ bodies: [RigidBody], ties: [BodyTie] = [], guests: [BodyGuest] = []) throws {
+    // What a joint takes, or a group, no tie holds, and nothing that is part of a guest.
+    let ids = Dictionary(bodies.enumerated().map { ($1.id, $0) }) { a, _ in a }, own = Set(guests.flatMap(\.bodies)), jointed = ties.isEmpty && guests.isEmpty ? [] : RigidInput.jointed(bodies, ids)
+    guard guests.allSatisfy({ $0.isValid(among: bodies) }), own.count == guests.reduce(0, { $0 + $1.bodies.count }), own.isDisjoint(with: jointed) else { throw ComputeError.invalidBatch }
+    let free = ties.isEmpty ? [] : jointed.union(bodies.indices.filter { bodies[$0].settings.bond.map { $0.tension == nil } == true && bodies[$0].settings.mass > 0 }).union(own)
     let knots = try ties.isEmpty ? [] : TieInput.knots(ties, bodies, free: free)
-    let input = try RigidInput(bodies, most: Self.most, shares: true, room: knots.count / 2)
+    let input = try RigidInput(bodies, most: Self.most, shares: true, guests: guests, room: knots.count / 2)
     let n = input.attributes.count, first = bodies.count
     (count, self.first, bonds, tags) = (n, first, input.bonds, input.attributes)
+    self.guests = first + input.bonds.count..<first + input.bonds.count + guests.count
     // An empty list has no memory of its own.
     geometry = input.geometry.isEmpty ? [.zero] : input.geometry
 
@@ -81,7 +85,7 @@ struct BodyInput {
         case .convex(let points): size = points.reduce(.zero) { simd_max($0, simd_abs($1)) }
         case .exact(let shape): size = shape.half
         }
-        if input.state[i].w != 0, shape.z > 0 { sizes.append(shape.z) }
+        if input.state[i].w != 0, shape.z > 0, !own.contains(i) { sizes.append(shape.z) }
       }
       dims[i] = R4(size, shape.w)
       dims[n + i] = R4(turning.x, turning.y, turning.z, i < first ? shape.z : 0)
@@ -108,6 +112,14 @@ struct BodyInput {
 
     let flat = (0..<first).filter { input.attributes[$0].x == 0 }
     var apart = [Int: Set<UInt32>](), taken = [Int: Set<Int>](), byColor = [[Int]]()
+    for guest in guests {
+      for a in guest.bodies {
+        for b in guest.passes {
+          apart[a, default: []].insert(UInt32(b))
+          apart[b, default: []].insert(UInt32(a))
+        }
+      }
+    }
     for k in 0..<input.jointCount {
       let ids = input.joints[6 * k], a = Int(ids.x), b = Int(ids.y)
       if ids.w == 0 {

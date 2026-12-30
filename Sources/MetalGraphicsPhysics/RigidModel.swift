@@ -197,8 +197,9 @@ struct RigidInput {
   /// The groups that are held together, in the order of the bodies that stand for them after all others.
   var bonds = [UUID]()
   /// `free` are the bodies that something else moves, and that no bond holds. `most` is how many there may be, those that stand for a group included. With `shares`, hulls that are alike are
-  /// one in `geometry`, and boxes are not in it: their sizes say all. `room` is for so many more behind all that stand for a group, without a mass.
-  init(_ bodies: [RigidBody], free: Set<Int> = [], most: Int = 4096, shares: Bool = false, room: Int = 0) throws {
+  /// one in `geometry`, and boxes are not in it: their sizes say all. `guests` are made of some of the bodies too, and what stands for each comes after the groups. `room` is for so many more
+  /// behind all these, without a mass.
+  init(_ bodies: [RigidBody], free: Set<Int> = [], most: Int = 4096, shares: Bool = false, guests: [BodyGuest] = [], room: Int = 0) throws {
     guard (1...most).contains(bodies.count), Set(bodies.map(\.id)).count == bodies.count else {
       throw ComputeError.invalidBatch
     }
@@ -207,7 +208,7 @@ struct RigidInput {
     let ids = Dictionary(uniqueKeysWithValues: bodies.enumerated().map { ($1.id, $0) })
     let held = Self.held(bodies, ids, free)
     bonds = held.map(\.group)
-    let n = bodies.count + held.count + room
+    let n = bodies.count + held.count + guests.count + room
     guard n <= most else { throw ComputeError.invalidBatch }
     state = Array(repeating: .zero, count: 4 * n)
     // Below the sizes and inertias: where each lies in the body that stands for its group, with that body's number, and how it is turned in it.
@@ -319,6 +320,11 @@ struct RigidInput {
       for e in c.impulses { events += [R4(e.impulse, Float(i)), R4(e.lever, Float(e.tick))] }
     }
     for (k, group) in held.enumerated() { hold(group.members, group.strength, as: bodies.count + k, bodies, n) }
+    for (k, guest) in guests.enumerated() {
+      func single(_ v: SIMD3<Double>) -> R3 { R3(v) }
+      let turn = simd_quatf(vector: R4(guest.turn.normalized.vector))
+      hold(guest.bodies, 1e12, as: bodies.count + held.count + k, bodies, n, mass: Float(guest.mass), light: Float(1 / guest.mass), turns: single(1 / guest.inertia), at: single(guest.center), turn, .zero, .zero)
+    }
     attributes += Array(repeating: U4(5, 0, 0, 0), count: room)
   }
 
@@ -376,14 +382,17 @@ struct RigidInput {
       return (Double(b.settings.mass), SIMD3<Double>(b.position), simd_quatd(ix: Double(q.imag.x), iy: Double(q.imag.y), iz: Double(q.imag.z), r: Double(q.real)), 1 / SIMD3<Double>(R3(shapes[i + n].x, shapes[i + n].y, shapes[i + n].z)))
     })
     let turn = simd_quatf(ix: Float(q.imag.x), iy: Float(q.imag.y), iz: Float(q.imag.z), r: Float(q.real))
-    let place = R3(center), v = R3(speed / mass), w = R3(spin / mass)
-    state[c] = R4(place, Float(1 / mass))
+    hold(members, strength, as: c, bodies, n, mass: Float(mass), light: Float(1 / mass), turns: R3(1 / simd_max(sizes, SIMD3(repeating: 1e-12))), at: R3(center), turn, R3(speed / mass), R3(spin / mass))
+  }
+  /// One body that stands for some, with these numbers: what it weighs, 1 over that and over how hard it is to turn around its own axes, where it is and how it goes.
+  private mutating func hold(_ members: [Int], _ strength: Float, as c: Int, _ bodies: [RigidBody], _ n: Int, mass: Float, light: Float, turns: R3, at place: R3, _ turn: simd_quatf, _ v: R3, _ w: R3) {
+    state[c] = R4(place, light)
     state[c + n] = turn.vector
     state[c + 2 * n] = R4(v, 0)
     state[c + 3 * n] = R4(w, 0)
-    shapes[c] = R4(0, 0, 0, Float(1 / mass))
-    shapes[c + n] = R4(R3(1 / simd_max(sizes, SIMD3(repeating: 1e-12))), 0)
-    shapes[c + 2 * n] = R4(strength, Float(mass), 0, Float(c))
+    shapes[c] = R4(0, 0, 0, light)
+    shapes[c + n] = R4(turns, 0)
+    shapes[c + 2 * n] = R4(strength, mass, 0, Float(c))
     attributes.append(U4(5, 0, 0, 0))
     for i in members {
       let p = turn.inverse.act(bodies[i].position - place), own = (turn.inverse * bodies[i].rotation.normalized).normalized

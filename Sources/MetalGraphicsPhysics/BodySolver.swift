@@ -21,6 +21,16 @@ final class BodySlice {
   /// Whether somebody still reads it.
   var isLent: Bool { !isKnownUniquelyReferenced(&memory) }
   func write(_ data: Data) { data.withUnsafeBytes { buffer.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) } }
+  /// Where some of the `count` bodies are and how they go, while the GPU does nothing: what each weighs stays.
+  func write(_ poses: [(body: Int, pose: RigidPose)], of count: Int) {
+    let rows = buffer.contents().assumingMemoryBound(to: R4.self)
+    for (i, p) in poses {
+      rows[i] = R4(p.position, rows[i].w)
+      rows[count + i] = p.rotation.vector
+      rows[2 * count + i] = R4(p.velocity, rows[2 * count + i].w)
+      rows[3 * count + i] = R4(p.angular, rows[3 * count + i].w)
+    }
+  }
 }
 
 /// What ties need on the GPU (Shaders/Ties.metal).

@@ -90,9 +90,9 @@ enum Scenes {
 
 extension XCTestCase {
   /// `ways` are those of the last bodies, which move by themselves.
-  func world(_ bodies: [RigidBody], ties: [BodyTie] = [], gravity: V = [0, -9.81, 0], duration: Int = 720, steps: Int = 4, ways: [(Int) -> BodyPlace] = []) throws -> BodyWorld {
+  func world(_ bodies: [RigidBody], ties: [BodyTie] = [], gravity: V = [0, -9.81, 0], duration: Int = 720, steps: Int = 4, ways: [(Int) -> BodyPlace] = [], guests: [BodyGuest] = []) throws -> BodyWorld {
     guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.metal4) else { throw XCTSkip("Needs a GPU with Metal 4.") }
-    let world = try BodyWorld(bodies, ties: ties, gravity: gravity, duration: duration, steps: steps, driven: Array(bodies.indices.suffix(ways.count)), on: device)
+    let world = try BodyWorld(bodies, ties: ties, gravity: gravity, duration: duration, steps: steps, driven: Array(bodies.indices.suffix(ways.count)), guests: guests, on: device)
     if !ways.isEmpty { world.places = { tick, _ in ways.map { $0(tick) } } }
     return world
   }
