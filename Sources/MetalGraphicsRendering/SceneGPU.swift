@@ -2,6 +2,7 @@ import Foundation
 import Metal
 import MetalFX
 import MetalGraphicsEffects
+import MetalGraphicsGeometry
 import MetalGraphicsHair
 import MetalGraphicsMeshlets
 import MetalGraphicsPhysics
@@ -79,6 +80,8 @@ private struct GeometryKey: Equatable {
   var id: UUID
   var shape: AssetKey
   var transform: SceneTransform
+  /// Another one when its copies are somewhere else.
+  var moves: UUID?
 }
 
 private func bufferRange(_ buffer: any MTLBuffer, offset: Int = 0) -> MTL4BufferRange {
@@ -154,6 +157,8 @@ private final class FrameSlot: @unchecked Sendable {
   /// The same for smoke that the air carries.
   var airs = [AirVolume]()
   var volumes: (any MTLBuffer)?
+  /// The places of all copies once more, while something moves some of them: the ones that `StudioResources` has may still be read by another frame.
+  private var moved: MovedCopies?
   /// How the skin of what burns is, how far hot air turns what is seen through it, and what was drawn before that.
   var charred: (any MTLBuffer)?
   var turns, drawn: (any MTLTexture)?
@@ -202,6 +207,45 @@ private final class FrameSlot: @unchecked Sendable {
   func use(_ allocation: any MTLAllocation) {
     retained.append(allocation)
     residency.addAllocation(allocation)
+  }
+
+  /// Puts the copies of `objects` where they are now. Those that stay where they were cost a comparison.
+  func move(_ objects: [SceneObject], _ resources: StudioResources, _ device: any MTLDevice) throws {
+    let now = objects.map { $0.mesh?.moves }
+    guard now != resources.moves else { return moved = nil }
+    var places = try moved.flatMap { $0.of == resources.number ? $0 : nil } ?? MovedCopies(resources, device)
+    for i in now.indices where now[i] != places.moves[i] {
+      if case .placed(let copies) = objects[i].mesh?.copies { places.write(copies, of: i, resources) }
+      places.moves[i] = now[i]
+    }
+    moved = places
+  }
+  /// Where the shaders find the places of all copies.
+  func placements(_ resources: StudioResources) -> any MTLBuffer { moved?.of == resources.number ? moved!.buffer : resources.placements }
+  /// Whether those of the copies in regular grids are still to be worked out there.
+  func needsGrids(_ resources: StudioResources) -> Bool { resources.gridSpecs != nil && !(moved?.of == resources.number ? moved!.hasGrids : resources.hasMadeGrids) }
+  func gridsAreMade(_ resources: StudioResources) { if moved?.of == resources.number { moved!.hasGrids = true } else { resources.hasMadeGrids = true } }
+}
+
+/// The places of a scene's copies as one frame has them.
+private struct MovedCopies {
+  /// Of which resources they are, and which of its `moves` each object is at.
+  let of: UUID
+  let buffer: any MTLBuffer
+  var moves: [UUID?]
+  var hasGrids = false
+
+  init(_ resources: StudioResources, _ device: any MTLDevice) throws {
+    guard let buffer = device.makeBuffer(length: resources.placements.length, options: .storageModeShared) else { throw RenderFailure("Metal could not allocate the places of copies.") }
+    // Of those in grids only whose they are counts here: the GPU works out the rest once more.
+    buffer.contents().copyMemory(from: resources.placements.contents(), byteCount: buffer.length)
+    (of, self.buffer, moves) = (resources.number, buffer, resources.moves)
+  }
+
+  func write(_ places: CopyPlaces, of object: Int, _ resources: StudioResources) {
+    let start = resources.turnedStart + 2 * (resources.firstCopies[object] - resources.turnedStart)
+    precondition(16 * (start + 2 * places.count) <= buffer.length)
+    places.write(owner: Float(object), to: buffer.contents().assumingMemoryBound(to: SIMD4<Float>.self) + start)
   }
 }
 
@@ -360,8 +404,7 @@ public final class SceneGPU {
     let slot = slots[Int(sequence % UInt64(slots.count))]
     slot.available.wait()
     slot.begin()
-    resources.bindGeometry(slot)
-    do { try generateGrid(resources, slot); try deform(scene, resources, slot); _ = try cutRelief(scene, resources, slot); resources.bindGeometry(slot) }
+    do { try slot.move(scene.objects, resources, device); resources.bindGeometry(slot); try generateGrid(resources, slot); try deform(scene, resources, slot); _ = try cutRelief(scene, resources, slot); resources.bindGeometry(slot) }
     catch { slot.command.endCommandBuffer(); slot.available.signal(); throw error }
     for (index, buffer) in [transforms, rect, depths].enumerated() {
       slot.use(buffer)
@@ -623,9 +666,9 @@ public final class SceneGPU {
 
 
   private var gridPipeline: (any MTLComputePipelineState)?
-  // Generate all regular grids once per geometry upload. Explicit point arrays share the same buffer.
+  // Generate all regular grids once per geometry upload, and once more for a frame that has places of its own. Explicit point arrays share the same buffer.
   private func generateGrid(_ resources: StudioResources, _ slot: FrameSlot) throws {
-    guard let specs = resources.gridSpecs else { return }
+    guard slot.needsGrids(resources), let specs = resources.gridSpecs else { return }
     if gridPipeline == nil {
       let fn = MTL4LibraryFunctionDescriptor()
       fn.library = defaultLibrary
@@ -645,6 +688,10 @@ public final class SceneGPU {
     encoder.endEncoding()
   }
 
+  /// How often the tree over all instances has only been stretched to where copies went since it was made. The further they get from there the slower rays find them, so now and then it is made anew,
+  /// which takes about half a millisecond for 10,000 of them.
+  private var stretches = 0
+  private static let mostStretches = 16
   private var lastScene: RenderScene?
   /// What is on the GPU of the marks of each vehicle in the scene.
   private var skids = [SkidStore]()
@@ -1026,7 +1073,7 @@ public final class SceneGPU {
       var shape = AssetKey(object, reliefPolicy, lastView)
       // A picture made of several moments keeps the relief that was cut for the first of them.
       if blending, shape.relief != nil, i < geometry.count, geometry[i].id == object.id, geometry[i].shape.isMoved(to: shape) { shape = geometry[i].shape }
-      return GeometryKey(id: object.id, shape: shape, transform: object.transform)
+      return GeometryKey(id: object.id, shape: shape, transform: object.transform, moves: object.mesh?.moves)
     }
     assetKeys = keys.map(\.shape)
     let topologyChanged = keys.count != geometry.count || !zip(keys,geometry).allSatisfy { $0.shape == $1.shape && $0.id == $1.id }
@@ -1054,6 +1101,7 @@ public final class SceneGPU {
       if let cache {
         if refinement != nil { refined = installRefinement(cache) }
         if !cache.attemptedRefinement { refine(scene, cache) }
+        try slot.move(scene.objects, cache, device)
       }
     }
     rigidDispatches=0
@@ -1136,9 +1184,14 @@ public final class SceneGPU {
           hairStore.keep(strands, try encodeStructure(descriptor, source: nil, encoder: encoder, slot: slot))
         }
         encoder.barrier(afterEncoderStages: .accelerationStructure, beforeEncoderStages: .accelerationStructure)
+        var source = sameTopology && !posed && poured.isEmpty && !batchesChanged && !hiddenChanged && !hairMoved ? sceneAS : nil
+        if source != nil, zip(keys, geometry).contains(where: { $0.moves != $1.moves }) {
+          stretches += 1
+          if stretches >= Self.mostStretches { source = nil }
+        }
+        if source == nil { stretches = 0 }
         top = try buildInstances(keys, objects: scene.objects, rigid:scene.rigidPose, meshes: meshes, batches: batches, batched: batched, hair: hairs,
-                                 hidden: options.hidden, present: present, source: sameTopology && !posed && poured.isEmpty && !batchesChanged && !hiddenChanged && !hairMoved ? sceneAS : nil,
-                                 encoder: encoder, slot: slot)
+                                 hidden: options.hidden, present: present, source: source, encoder: encoder, slot: slot)
       }
     }
     tracedHair = hairs
@@ -1201,7 +1254,7 @@ public final class SceneGPU {
     queue.commit([slot.command], options: commit)
     sequence += 1
     queue.signalEvent(event, value: sequence)
-    if active { cache?.gridSpecs = nil }
+    if active, let cache { slot.gridsAreMade(cache) }
     submitted = true
     primitiveAS = meshes
     self.batches = batches
@@ -1344,16 +1397,17 @@ public final class SceneGPU {
       rigidPipeline = try BatchCompute.shared.preparedPipeline(source: SceneRigidPose.source, device: device).0
     }
     var mapping = [SIMD4<Float>]()
-    mapping.reserveCapacity(pose.ids.count*3)
+    mapping.reserveCapacity(pose.ids.count*4)
     var offset = 0, i = 0
     for obj in objects {
-      if obj.physics != nil {
-        guard i < pose.ids.count, pose.ids[i] == obj.id, obj.mesh?.copies == nil,
-              (offset+1)*stride <= output.length else { throw RenderFailure("Invalid physics binding.") }
+      // Not everything with physics is a body itself: what moves by itself, and what falls in pieces, stays where its transform says.
+      if obj.physics != nil, i < pose.ids.count, pose.ids[i] == obj.id {
+        guard obj.mesh?.copies == nil, (offset+1)*stride <= output.length else { throw RenderFailure("Invalid physics binding.") }
         let key = SIMD4<UInt32>(UInt32(slice.count),UInt32(offset),UInt32(stride/4),rays ? 1 : 0)
         mapping.append(unsafeBitCast(key,to:SIMD4<Float>.self))
         mapping.append(SIMD4(obj.transform.scale,0))
         mapping.append(SIMD4(pose.centers[i],0))
+        mapping.append(pose.undo(i))
         i += 1
       }
       offset += rays ? (obj.mesh?.copies?.count ?? 1) : 1
@@ -1541,12 +1595,13 @@ public final class SceneGPU {
       widths: [style.width, style.hoverWidth, style.hiddenOpacity, 0], counts: [UInt32(count), 0, 0, 0]), as: OutlineUniforms.self)
     for allocation in [classes, uniforms] as [any MTLAllocation] { slot.use(allocation) }
     // Under a picture from elsewhere nothing else has asked for them.
-    if let placements = cache?.placements { slot.use(placements) }
+    let placements = cache.map(slot.placements)
+    if let placements { slot.use(placements) }
     slot.use(mask)
     slot.use(top)
     slot.table.setAddress(uniforms.gpuAddress, index: 13)
     slot.table.setAddress(classes.gpuAddress, index: 14)
-    slot.table.setAddress((cache?.placements ?? classes).gpuAddress, index: 12)
+    slot.table.setAddress((placements ?? classes).gpuAddress, index: 12)
     slot.table.setResource(top.gpuResourceID, bufferIndex: 3)
     slot.table.setTexture(color.gpuResourceID, index: 0)
     slot.table.setTexture(mask.gpuResourceID, index: 8)
@@ -2673,9 +2728,14 @@ private final class StudioResources {
     ]
   }
 
-  let placements: any MTLBuffer
-  var gridSpecs: (any MTLBuffer)?
+  /// Tells these resources from others.
+  let number = UUID()
+  /// Where the copies were when these were made, and which `moves` of each object's that is. A frame that has them somewhere else brings places of its own.
+  let placements: any MTLBuffer, moves: [UUID?]
+  let gridSpecs: (any MTLBuffer)?
   let hasGrids: Bool
+  /// Whether the GPU has written the places of the grids into `placements`.
+  var hasMadeGrids = false
   /// See `StudioGeometry`.
   let turnedStart: Int, firstCopies: [Int]
   /// How many groups of triangles the copies with turns of their own have together.
@@ -2760,16 +2820,17 @@ private final class StudioResources {
     indices = try sharedBuffer(data.indices, room: 3 * (data.cuts.faces + data.fluidFaces), device: device)
     (fluids, fluidStart) = (data.fluids, data.vertices.count + data.cuts.points)
     placements = try sharedBuffer(data.placements,device:device)
+    moves = data.moves
     (turnedStart, firstCopies) = (data.turnedStart, data.firstCopies)
     turnedJobs = data.turnedJobs
     hasGrids = data.gridSpecs.contains { $0.y != 0 }
-    if hasGrids { gridSpecs = try sharedBuffer(data.gridSpecs,device:device) }
+    gridSpecs = hasGrids ? try sharedBuffer(data.gridSpecs,device:device) : nil
     spans = data.spans
   }
   func bindGeometry(_ slot: FrameSlot) {
     func bind(_ b: any MTLBuffer,_ index:Int) { slot.use(b); slot.table.setAddress(b.gpuAddress,index:index) }
     bind(vertices,0); bind(indices,4); bind(streams.remap,5); bind(streams.local,6)
-    bind(streams.batches,7); bind(streams.jobs,8); bind(placements,13)
+    bind(streams.batches,7); bind(streams.jobs,8); bind(slot.placements(self),13)
     if let rests { bind(rests, 16) }
   }
   /// Makes the textures of the scene's image files, unless they are the same as before.

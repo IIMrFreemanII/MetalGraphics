@@ -24,6 +24,8 @@ public struct SceneMesh: Codable, Equatable, Sendable {
   private(set) var form: UUID?
   /// Says which points and triangles it has, however often they are shown.
   var formID: UUID { form ?? id }
+  /// Another one each time that something has moved its copies, while the `id` stays: all that was made of the mesh still holds, but for where they are. Never saved.
+  private(set) var moves: UUID?
   /// For each triangle, which of its sides only cut a face with more corners into triangles: bit 0 the side
   /// from its first corner to its second, bit 1 the next, bit 2 the last. The wireframe leaves them out.
   /// Empty when every triangle is a face.
@@ -67,6 +69,13 @@ public struct SceneMesh: Codable, Equatable, Sendable {
     id = UUID()
     form = mesh.formID
     self.copies = copies
+    (positions, normals, uv, indices, inner) = (mesh.positions, mesh.normals, mesh.uv, mesh.indices, mesh.inner)
+    (uv2, colors) = (mesh.uv2, mesh.colors)
+  }
+
+  /// The same mesh while its copies are somewhere else.
+  init(_ mesh: SceneMesh, movedTo places: CopyPlaces, _ moves: UUID) {
+    (id, form, self.moves, copies) = (mesh.id, mesh.form, moves, .placed(places))
     (positions, normals, uv, indices, inner) = (mesh.positions, mesh.normals, mesh.uv, mesh.indices, mesh.inner)
     (uv2, colors) = (mesh.uv2, mesh.colors)
   }
@@ -183,6 +192,10 @@ public struct SceneMesh: Codable, Equatable, Sendable {
   func hit(_ o: SIMD3<Float>, _ d: SIMD3<Float>) -> Float? {
     guard let copies else { return hitPrototype(o, d) }
     if case .placed(let places) = copies {
+      if moves != nil {
+        let box = localBounds
+        return places.hit(o, d, box.min, box.max, hitPrototype)
+      }
       let key = id.key
       let rays = Self.copyRays.object(forKey: key) ?? {
         let box = localBounds, made = CopyRays(places, box.min, box.max)

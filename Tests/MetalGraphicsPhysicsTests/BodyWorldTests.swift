@@ -17,6 +17,9 @@ final class BodyWorldTests: XCTestCase {
       XCTAssertEqual(b.position.y, 0.1 + 0.2 * Float(k), accuracy: 0.01)
       XCTAssertLessThan(length(b.velocity), 0.01)
     }
+    let some = end.places(3..<6)
+    XCTAssertEqual(some.middles, end.bodies[3..<6].map { SIMD4($0.position, 1) })
+    XCTAssertEqual(some.turns, end.bodies[3..<6].map(\.rotation.vector))
   }
   /// Boxes that stand crooked on each other touch in eight points. A stack of them stops too, and stays as it is (docs/Physics.md ▸ What holds a stack still).
   func testCrookedStacksStop() throws {

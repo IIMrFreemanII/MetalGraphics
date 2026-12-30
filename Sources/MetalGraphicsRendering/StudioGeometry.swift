@@ -140,6 +140,8 @@ struct StudioGeometry {
   // One packed local translation + object index per copy. Vertex/index data stays shared. The copies with a turn and a size of their
   // own come after all others, from `turnedStart` on, and have a second entry for it.
   var placements = [SIMD4<Float>]()
+  /// Of each object, which of its `moves` its places are.
+  let moves: [UUID?]
   private(set) var turnedStart = 0
   /// The first copy of each object, counted as if every copy had one entry.
   private(set) var firstCopies = [Int]()
@@ -157,6 +159,7 @@ struct StudioGeometry {
     store: GeometryStore = GeometryStore(), refined: Bool = false, policy: ReliefPolicy = ReliefPolicy(), view: ReliefView? = nil, cancelled: (() -> Bool)? = nil
   ) throws {
     self.builder = objects.contains(where: { $0.mesh != nil }) ? builder : .source
+    moves = objects.map { $0.mesh?.moves }
     var used = Set<MeshParts.Key>(), allShaped = true
     let goOn = { if cancelled?() == true { throw CancellationError() } }
     let primitives = PrimitiveMeshes.shared

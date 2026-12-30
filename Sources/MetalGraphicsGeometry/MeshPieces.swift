@@ -389,3 +389,35 @@ extension MeshPieces.Piece {
     return nil
   }
 }
+
+/// Takes the pieces of a mesh to where the solid bodies are that stand for them.
+public struct PieceWays: Sendable {
+  /// Of each body: its middle as the mesh has it, and what undoes the turn that it had there.
+  private var middles = [SIMD3<Float>](), undo = [SIMD4<Float>]()
+  public var count: Int { middles.count }
+  public init() {}
+
+  /// The next piece: `turn` is how its body is turned in the object, after `scale`.
+  public mutating func add(middle: SIMD3<Float>, turn: simd_quatf) {
+    middles.append(middle)
+    undo.append(turn.inverse.vector)
+  }
+
+  /// For each piece the matrix that takes its points from where the mesh has them to where they are now, still in the object's own space. Its body has its middle at the first three numbers of
+  /// `at` and is turned by the quaternion `turns`, both in the world. The object stands at `place` with `turn` and `scale`, which is as large along each axis: it may be a mirror, but no stretch.
+  /// The last number of each matrix is 0 and not 1: joints have there how much they swell their points.
+  public func joints(_ at: [SIMD4<Float>], _ turns: [SIMD4<Float>], from place: SIMD3<Float>, _ turn: simd_quatf, _ scale: SIMD3<Float>) -> [simd_float4x4] {
+    precondition(at.count == count && turns.count == count)
+    let back = turn.inverse.vector
+    var made = [simd_float4x4]()
+    made.reserveCapacity(count)
+    for i in middles.indices {
+      let q = CopyPlaces.product(CopyPlaces.product(back, turns[i]), undo[i]), m = at[i]
+      // Between a stretch and what undoes it a turn stays a turn.
+      let x = CopyPlaces.spun(q, [scale.x, 0, 0]) / scale, y = CopyPlaces.spun(q, [0, scale.y, 0]) / scale, z = CopyPlaces.spun(q, [0, 0, scale.z]) / scale
+      let c = middles[i], to = CopyPlaces.spun(back, SIMD3(m.x, m.y, m.z) - place) / scale
+      made.append(simd_float4x4(SIMD4(x, 0), SIMD4(y, 0), SIMD4(z, 0), SIMD4(to - (x * c.x + y * c.y + z * c.z), 0)))
+    }
+    return made
+  }
+}
