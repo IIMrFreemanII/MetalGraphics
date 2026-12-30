@@ -87,8 +87,14 @@ final class SceneTests: XCTestCase {
     func copies(_ scene: inout RenderScene) { scene.objects[1].copies = [ObjectCopies(of: scene.objects[0].id, places: places)] }
     XCTAssertEqual(try version(copies), 21)
     // Copies stand still in a scene from before, and it stays one.
-    XCTAssertEqual(try version { copies(&$0); $0.bodies = BodySettings(copies: nil) }, 20)
+    XCTAssertEqual(try version { copies(&$0); $0.bodies = BodySettings(asShown: nil) }, 20)
     XCTAssertEqual(try version { copies(&$0); $0.bodies = nil }, 3)
+    // So does a mesh that is met by its box there, and by its own form here.
+    let mesh = try SceneObject(shape: .sphere).triangleMesh()
+    func ball(_ scene: inout RenderScene) { (scene.objects[0].shape, scene.objects[0].mesh) = (.mesh, mesh) }
+    XCTAssertEqual(try version(ball), 21)
+    XCTAssertEqual(try version { ball(&$0); $0.bodies = BodySettings(asShown: nil) }, 20)
+    XCTAssertEqual(try version { ball(&$0); $0.objects[0].physics?.proxy = .convex }, 20)
   }
 
   /// What moves by itself can push others, but nothing pushes it, and no joint takes it: it is many bodies.

@@ -19,7 +19,7 @@ struct BodyLead {
   let speed, spin: R4
   init(_ body: Int, from a: BodyPlace, to b: BodyPlace) {
     (place, turn) = (R4(b.position, Float(bitPattern: UInt32(body))), b.rotation.normalized.vector)
-    guard !b.jumps else { (speed, spin) = (.zero, .zero); return }
+    guard !b.jumps, a != .away else { (speed, spin) = (.zero, .zero); return }
     speed = R4((b.position - a.position) / BodySolver.tick, 0)
     guard a.rotation != b.rotation else { spin = .zero; return }
     // By the shorter way.

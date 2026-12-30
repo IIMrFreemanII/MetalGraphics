@@ -207,8 +207,8 @@ final class BodyTieTests: XCTestCase {
     encoder.outputFormatting = [.sortedKeys]
     let bond = RigidBond(group: UUID(uuidString: "00000000-0000-0000-0000-000000000001")!, strength: 3)
     XCTAssertEqual(String(decoding: try encoder.encode(bond), as: UTF8.self), #"{"group":"00000000-0000-0000-0000-000000000001","strength":3}"#)
-    XCTAssertEqual(String(decoding: try encoder.encode(BodySettings(steps: 8, copies: nil)), as: UTF8.self), #"{"steps":8}"#)
-    XCTAssertNil(try JSONDecoder().decode(BodySettings.self, from: Data(#"{"steps":8}"#.utf8)).copies)
+    XCTAssertEqual(String(decoding: try encoder.encode(BodySettings(steps: 8, asShown: nil)), as: UTF8.self), #"{"steps":8}"#)
+    XCTAssertNil(try JSONDecoder().decode(BodySettings.self, from: Data(#"{"steps":8}"#.utf8)).asShown)
     var settings = RigidSettings(mass: 2)
     XCTAssertFalse(String(decoding: try encoder.encode(settings), as: UTF8.self).contains("pieces"))
     settings.bond = RigidBond(group: UUID(), tension: 0.3)

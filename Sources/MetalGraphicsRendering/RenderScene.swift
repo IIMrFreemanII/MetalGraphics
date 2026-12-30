@@ -24,7 +24,7 @@ public struct SceneTransform: Codable, Equatable, Sendable {
   }
 
   /// How it is turned.
-  var turn: simd_quatf {
+  public var turn: simd_quatf {
     let radians = rotation * (.pi / 180)
     let x = simd_quatf(angle: radians.x, axis: [1, 0, 0])
     let y = simd_quatf(angle: radians.y, axis: [0, 1, 0])
@@ -595,10 +595,11 @@ public struct RenderScene: Equatable, Sendable {
   /// Whether the scene holds what an app from before version 21 would lose or fail to read: solid bodies that are met as they are, that hold to each other each by itself, pieces and copies that are
   /// bodies, and those of what moves by itself.
   private var pushesOrBreaks: Bool {
-    let copied = bodies?.copies == true ? Set(objects.lazy.flatMap { $0.copies.map(\.of) }) : []
+    let asShown = bodies?.asShown == true, copied = asShown ? Set(objects.lazy.flatMap { $0.copies.map(\.of) }) : []
     return objects.contains { object in
       guard let physics = object.physics else { return false }
-      return physics.proxy == .exact || physics.pieces == true || physics.bond?.tension != nil || object.movesByItself || copied.contains(object.id)
+      return physics.proxy == .exact || asShown && physics.proxy == .automatic && object.mesh != nil || physics.pieces == true || physics.bond?.tension != nil || object.movesByItself
+        || copied.contains(object.id)
     }
   }
   /// Whether the scene holds what an app from before version 19 would lose or fail to read: colours at the points of a mesh, and a second set of its texture coordinates.

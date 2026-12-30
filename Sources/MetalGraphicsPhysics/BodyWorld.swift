@@ -50,9 +50,10 @@ extension RigidWorld: SolidWorld {
 public struct BodySettings: Codable, Equatable, Hashable, Sendable {
   /// How many small steps each tick has: one of `BodyWorld.choices`. More of them carry heavy things on light ones, and take longer.
   public var steps: Int
-  /// Whether the copies that operations put on a thing are bodies when what they are copies of is one. None in scenes saved before they could be: there they stand as if nothing were there.
-  public var copies: Bool?
-  public init(steps: Int = 4, copies: Bool? = true) { (self.steps, self.copies) = (steps, copies) }
+  /// Whether things are met as they are shown: the copies that operations put on a thing are bodies when what they are copies of is one, and a mesh whose settings leave its form open is met by its
+  /// own. None in scenes saved before that could be: there copies stand as if nothing were there, and such a mesh is its box.
+  public var asShown: Bool?
+  public init(steps: Int = 4, asShown: Bool? = true) { (self.steps, self.asShown) = (steps, asShown) }
   public var isValid: Bool { BodyWorld.choices.contains(steps) }
 }
 
@@ -64,6 +65,8 @@ public struct BodyPlace: Equatable, Sendable {
   public init(_ position: SIMD3<Float>, _ rotation: simd_quatf = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), jumps: Bool = false) {
     (self.position, self.rotation, self.jumps) = (position, rotation, jumps)
   }
+  /// For what is not there at a tick: far below all else. It pushes nothing on the way there, and nothing when it comes back.
+  public static let away = BodyPlace([0, -50_000, 0], jumps: true)
   fileprivate var isValid: Bool { length(position) < 1e6 && abs(length(rotation.vector) - 1) < 0.001 }
 }
 

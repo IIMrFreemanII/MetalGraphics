@@ -87,6 +87,17 @@ final class BodyWayTests: XCTestCase {
       if jumps { XCTAssertEqual(x, -0.7, accuracy: 1e-3) } else { XCTAssertLessThan(x, -1.3) }
     }
   }
+  /// A part that is not there for a while: what lay on it falls, and what lies where it comes back is not thrown to where it came from.
+  func testWhatIsAwayPushesNothing() throws {
+    let plate = Scenes.body(.box(half: [0.3, 0.05, 0.3]), [0, 0.3, 0], 0), crate = Scenes.body(cube, [0, 0.451, 0], 5)
+    let world = try world([Scenes.floor, crate, plate], ways: [{ tick in (60..<240).contains(tick) ? .away : BodyPlace([0, 0.3, 0]) }])
+    XCTAssertEqual(try world.body(1, at: 59).position, [0, 0.45, 0], accuracy: 1e-3)
+    XCTAssertEqual(try world.body(1, at: 239).position, [0, 0.1, 0], accuracy: 1e-3)
+    // Its lower side is 5 cm above the crate's upper one.
+    XCTAssertEqual(try world.body(1, at: 400).position, [0, 0.1, 0], accuracy: 1e-3)
+    XCTAssertEqual(try world.body(2, at: 400).position, [0, 0.3, 0], accuracy: 1e-6)
+    XCTAssertEqual(try world.body(1, at: 400).velocity, .zero, accuracy: 1e-3)
+  }
   /// However one gets to a tick, and whatever is not known yet when it is asked for.
   func testTheSameHoweverOneGetsThere() throws {
     let (door, crate) = Scenes.door, all = [Scenes.floor, crate, door]
