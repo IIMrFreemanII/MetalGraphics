@@ -105,6 +105,28 @@ final class SceneTests: XCTestCase {
     XCTAssertThrowsError(try RenderScene(objects: [loose, box]).validate())
     XCTAssertThrowsError(try RenderScene(objects: [joined, box]).validate())
     XCTAssertThrowsError(try RenderScene(objects: [walker, onIt]).validate())
+
+    // What others lie on pushes them from the moment it has a track. What was loose goes along it, and nothing else moves it.
+    var door = SceneObject(shape: .cube)
+    let track = try AnimationClip(door, fps: 30, first: 0)
+    XCTAssertFalse(door.movesByItself)
+    door.physics = RigidSettings(mass: 0)
+    try door.installClip(track)
+    XCTAssertEqual(door.physics, RigidSettings(mass: 0))
+    XCTAssertTrue(door.movesByItself)
+    onIt.physics?.joints = [RigidJoint(target: door.id, kind: .ball)]
+    XCTAssertNoThrow(try RenderScene(objects: [door, onIt]).validate(), "It is one thing, and others can hang on it.")
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json"), kept = RenderScene(objects: [door])
+    defer { try? FileManager.default.removeItem(at: file) }
+    try kept.save(to: file)
+    XCTAssertEqual(try RenderScene.load(from: file), kept)
+    let saved = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
+    XCTAssertEqual(saved?["version"] as? Int, 21, "An app from before would refuse it.")
+    door.physics?.mass = 1
+    XCTAssertThrowsError(try RenderScene(objects: [door]).validate())
+    door.clip = nil
+    try door.installClip(track)
+    XCTAssertNil(door.physics)
   }
 
   func testPicksClosestTransformedPrimitive() {

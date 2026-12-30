@@ -193,4 +193,35 @@ final class ExactShapeTests: XCTestCase {
     let shape = try ExactShape(standing: inward.positions, inward.indices), at = 1 + 2 * Int(bits(shape.rows[0]).x), c = (0..<3).map { V(shape.rows[at + $0].x, shape.rows[at + $0].y, shape.rows[at + $0].z) }
     XCTAssertGreaterThan(dot(cross(c[1] - c[0], c[2] - c[0]), c[0]), 0)
   }
+
+  /// What stands or moves by itself is a hull when that is as good as it is, else its triangles: a frame stays open.
+  func testWhatStandsIsAsSimpleAsItCanBe() throws {
+    func corners(_ form: Form) throws -> Int? {
+      let (shape, center) = try RigidShape.standing(form.positions, form.indices)
+      switch shape {
+      case .convex(let points):
+        for p in points { XCTAssertTrue(form.positions.contains { distance($0, p + center) < 1e-6 }, "A corner is one of its points.") }
+        return points.count
+      case .exact(let exact):
+        XCTAssertEqual(exact.center, center)
+        return nil
+      default: XCTFail("Another shape."); return nil
+      }
+    }
+    let leaf = Form.box([0.45, 1, 0.02]).moved([3, 1, -2], turned: simd_quatf(angle: 0.4, axis: normalize([1, 2, 3])))
+    XCTAssertEqual(try corners(leaf), 8)
+    XCTAssertEqual(try RigidHull(Form.box([0.45, 1, 0.02]).positions).volume, 8 * 0.45 * 0.02, accuracy: 1e-5)
+    XCTAssertEqual(try corners(leaf + Form.box([0.06, 0.01, 0.03]).moved([3.2, 1, -1.9])), nil, "With a handle.")
+    XCTAssertEqual(try corners(Form.box([0.5, 0.05, 0.05]).moved([0, 2, 0]) + Form.box([0.05, 1, 0.05]).moved([-0.6, 1, 0]) + Form.box([0.05, 1, 0.05]).moved([0.6, 1, 0])), nil, "A frame.")
+    XCTAssertEqual(try corners(.stairs(3, 0.3, 0.2, 1)), nil)
+    XCTAssertEqual(try corners(.bowl(0.2, 0.01)), nil)
+    XCTAssertEqual(try corners(.sheet(2, 1)), nil, "A sheet has no inside.")
+    XCTAssertEqual(try corners(.turned([[1e-4, 0], [0.5, 0], [0.5, 1], [1e-4, 1]], 12)), 24, "A hole that nothing fits into does not count.")
+    XCTAssertEqual(try corners(.turned([[0.1, 0], [0.5, 0], [0.5, 1], [0.1, 1]], 12)), nil, "One for an axle does.")
+    // Seen from inside it is the same.
+    var inside = leaf
+    for t in stride(from: 0, to: inside.indices.count, by: 3) { inside.indices.swapAt(t, t + 1) }
+    XCTAssertEqual(try corners(inside), 8)
+    XCTAssertThrowsError(try RigidShape.standing([.zero, .one], [0, 1, 1]))
+  }
 }

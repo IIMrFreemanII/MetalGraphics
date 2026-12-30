@@ -59,8 +59,9 @@ public struct SceneSurroundings: Equatable, Sendable {
   /// What joints hang on.
   private static func held(_ objects: [SceneObject]) -> Set<UUID> { objects.reduce(into: []) { all, o in o.physics?.joints.forEach { all.insert($0.target) } } }
   private static func takes(_ o: SceneObject, _ held: Set<UUID>) -> Bool {
-    guard let p = o.physics, p.joints.isEmpty, p.bond == nil, o.assembly == nil, o.rig == nil, o.clip == nil, o.mesh?.copies == nil else { return false }
-    return o.generator?.animated != true && o.generator?.study == nil && (p.mass == 0 || !held.contains(o.id))
+    guard let p = o.physics, p.joints.isEmpty, p.bond == nil, !o.movesByItself, o.mesh?.copies == nil else { return false }
+    // Its solver takes simple forms only, and each thing whole.
+    return p.mass == 0 || p.pieces != true && p.proxy != .exact && !held.contains(o.id)
   }
   /// Where a ray in the scene first meets the ground: what is marked as it, or the level at that height. For a path drawn on it.
   public func ground(from eye: SIMD3<Float>, along way: SIMD3<Float>, level: Float) -> SIMD3<Float>? {
@@ -97,6 +98,11 @@ public struct SceneSurroundings: Equatable, Sendable {
     }
     if !loose.isEmpty { bursts = ScenePush.all(in: objects).map(\.burst) }
   }
+}
+
+extension SceneObject {
+  /// Whether it goes its own way along the timeline: by a track, by its joints, as a figure or a machine does. With physics it pushes what is loose, and nothing pushes it back.
+  public var movesByItself: Bool { clip != nil || rig != nil || assembly != nil || generator?.animated == true || generator?.study != nil }
 }
 
 extension AssemblyDefinition {

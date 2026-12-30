@@ -598,7 +598,7 @@ public struct RenderScene: Equatable, Sendable {
     let copied = bodies?.copies == true ? Set(objects.lazy.flatMap { $0.copies.map(\.of) }) : []
     return objects.contains { object in
       guard let physics = object.physics else { return false }
-      return physics.proxy == .exact || physics.pieces == true || physics.bond?.tension != nil || object.rig != nil || object.assembly != nil || copied.contains(object.id)
+      return physics.proxy == .exact || physics.pieces == true || physics.bond?.tension != nil || object.movesByItself || copied.contains(object.id)
     }
   }
   /// Whether the scene holds what an app from before version 19 would lose or fail to read: colours at the points of a mesh, and a second set of its texture coordinates.

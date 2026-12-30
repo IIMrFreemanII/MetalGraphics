@@ -149,7 +149,7 @@ public struct AnimationClip: Codable, Sendable, Equatable {
   func validate(_ part: SceneObject) throws {
     guard ShotTiming.rates.contains(fps), (0...600 * fps).contains(first), count > 0,
       count <= 600 * fps + 1 - first, part.mesh?.id == meshID,
-      part.physics == nil, part.assembly == nil, part.rig == nil, part.generator == nil,
+      part.physics.map({ $0.mass == 0 && $0.joints.isEmpty }) ?? true, part.assembly == nil, part.rig == nil, part.generator == nil,
       transforms.allSatisfy({ t in
         t.position.isFiniteVector && t.scale.isFiniteVector && t.rotation.isFiniteVector
           && t.scale.x != 0 && t.scale.y != 0 && t.scale.z != 0
@@ -213,9 +213,10 @@ public struct AnimationClip: Codable, Sendable, Equatable {
 }
 
 extension SceneObject {
+  /// From now on it goes its way along the track. What others lay on before pushes them then; what was loose is moved by nothing else any more.
   public mutating func installClip(_ track: AnimationClip) throws {
     generator = nil
-    physics = nil
+    if physics?.mass != 0 || physics?.joints.isEmpty == false { physics = nil }
     rig = nil
     assembly = nil
     anatomyLayer = nil

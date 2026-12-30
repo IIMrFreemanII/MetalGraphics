@@ -387,6 +387,10 @@ final class ChassisRecipeTests: XCTestCase {
     XCTAssertEqual(SceneSurroundings(of: first, in: scene).ground.map(\.name), ["slab"])
     XCTAssertEqual(SceneSurroundings.loose(in: scene), [free.id])
     XCTAssertTrue(SceneSurroundings.loose(in: [free, slab]).isEmpty, "No vehicle takes them.")
+    var hollow = crate("hollow", [1, 1, 0]), bricks = crate("bricks", [2, 1, 0])
+    hollow.physics!.proxy = .exact
+    bricks.physics!.pieces = true
+    XCTAssertEqual(SceneSurroundings.loose(in: [first, free, hollow, bricks]), [free.id], "Its solver knows neither hollow things nor many in one.")
     hinged.physics!.joints = [RigidJoint(target: free.id, kind: .hinge)]
     XCTAssertTrue(SceneSurroundings.loose(in: [first, free, hinged]).isEmpty)
     var cell = SceneObject(shape: .cube)
