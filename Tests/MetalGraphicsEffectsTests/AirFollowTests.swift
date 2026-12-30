@@ -157,6 +157,7 @@ final class AirFollowTests: XCTestCase {
     XCTAssertNil(track.shown)
     XCTAssertTrue(track.isKept(150))
     XCTAssertTrue(try track.prepare(120, input: told))
+    XCTAssertLessThan(try track.state().bytes, 1 << 20, "a room without smoke takes no memory")
     XCTAssertTrue(try track.go(to: 230, input: told))
     XCTAssertEqual(track.steps, 16, "two ticks for each")
     XCTAssertEqual(track.shown?.tick, 230)

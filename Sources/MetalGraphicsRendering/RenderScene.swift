@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import simd
 import MetalGraphicsEffects
@@ -638,18 +639,40 @@ public struct RenderScene: Equatable, Sendable {
     hasMaterial { $0.graph?.nodes.contains { $0.kind == .driven || $0.kind == .dot } == true }
   }
 
-  public func save(to url: URL) throws {
-    try validate()
+  /// What a file of it holds.
+  private var contents: FileContents {
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    let file = FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: isPainted || lights.contains { $0.softness != nil } ? 19 : holdsClouds ? 18 : copiesWholes ? 17 : isPhotographed ? 16 : varies ? 15 : hasLamps ? 14 : !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
+    return FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, version: isPainted || lights.contains { $0.softness != nil } ? 19 : holdsClouds ? 18 : copiesWholes ? 17 : isPhotographed ? 16 : varies ? 15 : hasLamps ? 14 : !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
+  }
+  /// Each picture is written once, whatever shows it.
+  private func encoder(sharingPictures: Bool) -> JSONEncoder {
     let encoder = JSONEncoder()
-    // Older apps look for the pixels in each material.
-    if file.version >= 5 { encoder.userInfo[SceneImages.key] = SceneImages() }
+    if sharingPictures { encoder.userInfo[SceneImages.key] = SceneImages() }
     // Only a `varied` node asks what a copy is called.
     if !hasMaterial(\.isVaried) { encoder.userInfo[CopyPlaces.leavesNamesOut] = true }
+    return encoder
+  }
+
+  public func save(to url: URL) throws {
+    try validate()
+    // Older apps look for the pixels in each material.
+    let file = contents, encoder = encoder(sharingPictures: file.version >= 5)
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try encoder.encode(file).write(to: url, options: .atomic)
+  }
+  /// Tells the scene from every other, and is the same for one that was saved and opened again. A digest of its file would do as well, but a car has 30 million numbers: here they go in as they are,
+  /// which is about fifty times as fast as writing them out.
+  public func digest() throws -> Data {
+    try validate()
+    let shapes = SceneShapes(ofOneScene: true), encoder = encoder(sharingPictures: true)
+    encoder.userInfo[SceneShapes.key] = shapes
+    encoder.outputFormatting = .sortedKeys
+    var hash = SHA256()
+    hash.update(data: try encoder.encode(contents))
+    for (_, assembly) in shapes.assemblies.sorted(by: { $0.key.uuidString < $1.key.uuidString }) { hash.update(data: try encoder.encode(assembly)) }
+    for (_, mesh) in shapes.meshes.sorted(by: { $0.key.uuidString < $1.key.uuidString }) { try mesh.add(to: &hash, encoder) }
+    return Data(hash.finalize())
   }
 
   public func validate() throws {

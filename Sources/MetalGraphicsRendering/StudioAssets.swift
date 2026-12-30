@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MetalGraphicsGeometry
 import MetalGraphicsMeshlets
@@ -134,6 +135,17 @@ public struct SceneMesh: Codable, Equatable, Sendable {
     for v in uv { words.append(v.x.bitPattern.littleEndian); words.append(v.y.bitPattern.littleEndian) }
     for i in indices { words.append(i.littleEndian) }
     try c.encode(Packed(points: positions.count, corners: indices.count, data: words.withUnsafeBytes { Data($0) }), forKey: .packed)
+  }
+  /// Puts all that it holds into a digest, as numbers.
+  func add(to hash: inout SHA256, _ encoder: JSONEncoder) throws {
+    hash.update(data: try encoder.encode([positions.count, indices.count, inner.count, uv2.count, colors.count]))
+    StudioVertex.made(positions, normals, uv).withUnsafeBytes { hash.update(bufferPointer: $0) }
+    indices.withUnsafeBytes { hash.update(bufferPointer: $0) }
+    inner.withUnsafeBytes { hash.update(bufferPointer: $0) }
+    uv2.withUnsafeBytes { hash.update(bufferPointer: $0) }
+    // Between two of these there is a gap in which anything may be.
+    colors.map { SIMD4($0, 0) }.withUnsafeBytes { hash.update(bufferPointer: $0) }
+    if let copies { hash.update(data: try encoder.encode(copies)) }
   }
   /// Its copies have turns and sizes of their own.
   var isPlaced: Bool { if case .placed = copies { true } else { false } }

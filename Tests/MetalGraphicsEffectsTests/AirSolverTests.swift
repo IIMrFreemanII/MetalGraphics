@@ -427,4 +427,35 @@ final class AirSolverTests: XCTestCase {
     XCTAssertEqual(Double(state.smoke), 0.125, accuracy: 0.00125, "smoke \(state.smoke) g")
     XCTAssertLessThan(part, 1.0 / 3, "\(state.bytes) bytes, \(part) of the dense size")
   }
+
+  /// Whatever else is done with it before that finds still air, and leaves no trace.
+  func testABoxTakesItsMemoryWithItsFirstStep() throws {
+    let box = try AirBox(size: [3, 3, 4], cell: 1.0 / 32), all = 40 * box.cells.x * box.cells.y * box.cells.z
+    let puff = AirSource(shape: .sphere(radius: 0.2), position: [0, 0.4, 0], smoke: 0.5, heat: 3)
+    let solver = try AirSolver(box, on: device, sparse: false), start = try solver.save()
+    try solver.restore(start)
+    XCTAssertEqual(try solver.volume(moves: true).count, 0)
+    XCTAssertEqual(try solver.sample([[0, 1, 0]]), [AirSolver.Sample()])
+    let still = try solver.read()
+    XCTAssertEqual(still.smoke.count, all / 40)
+    for (what, cells) in [("smoke", still.smoke), ("warmth", still.warmth), ("fuel", still.fuel)] { XCTAssertTrue(cells.allSatisfy { $0 == 0 }, what) }
+    XCTAssertTrue(still.speed.allSatisfy { $0 == .zero })
+    XCTAssertLessThan(try solver.state().bytes, all / 100, "nothing has happened in it yet")
+
+    try run(solver, 30, sources: [puff])
+    XCTAssertGreaterThanOrEqual(try solver.state().bytes, all)
+    let straight = try AirSolver(box, on: device, sparse: false)
+    try run(straight, 30, sources: [puff])
+    assertSameBits(try solver.read(), try straight.read(), "looked at before its first step")
+    // One that has done nothing yet can take over all the same, and one may be moved before its first step.
+    let kept = try solver.save(), other = try AirSolver(box, on: device, sparse: false), moved = try AirSolver(box, on: device, sparse: false)
+    try solver.finish()
+    try other.restore(kept)
+    assertSameBits(try other.read(), try straight.read(), "from where another one was")
+    try moved.follow([4, 0, 0])
+    XCTAssertGreaterThan(moved.box.origin.x, box.origin.x)
+    XCTAssertLessThan(try moved.state().bytes, all / 100)
+    try run(moved, 2, sources: [AirSource(shape: .sphere(radius: 0.2), position: [4, 0.4, 0], smoke: 0.5)])
+    XCTAssertGreaterThan(try moved.state().smoke, 0)
+  }
 }

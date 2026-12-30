@@ -51,9 +51,13 @@ public final class AirSolver {
   private let pipelines: AirPipelines
   private let all: Bool
   private var tiles: CellTiles
-  private let store: CellStore
-  /// The speed, what the speed is worked out from in the next step, the smoke, and two for what comes in between.
-  private var speed, moving, smoke, one, two: any MTLTexture
+  /// Nil until the first step, for it may take gigabytes, and there are rooms in which nothing ever smokes: a car has two.
+  private var store: CellStore?
+  private let isSparse: Bool
+  /// The speed, what the speed is worked out from in the next step, the smoke, and two for what comes in between. They come with the store.
+  private var speed, moving, smoke, one, two: (any MTLTexture)!
+  /// Those that the next step goes on from, as `parts` counts them.
+  private var lasting: [any MTLTexture] { [speed, moving, smoke, one] }
   private let noise: any MTLTexture
   /// One for even steps and one for odd ones, for they are nothing alike: `letGo` says why. Each step starts from the one two steps ago.
   private var pressures: [any MTLBuffer]
@@ -119,8 +123,7 @@ public final class AirSolver {
     tiles = CellTiles(box)
     smoky = Array(repeating: false, count: tiles.slots.count)
     flaming = smoky
-    store = try CellStore(box, count: 5, sparse: sparse, device: device, queue: work.queue, residency: residency)
-    (speed, moving, smoke, one, two) = (store.textures[0], store.textures[1], store.textures[2], store.textures[3], store.textures[4])
+    isSparse = try CellStore.isSparse(box, asked: sparse, on: device)
     let shape = MTLTextureDescriptor()
     (shape.textureType, shape.pixelFormat, shape.storageMode, shape.usage) = (.type3D, .rgba16Float, .private, [.shaderRead, .shaderWrite])
     (shape.width, shape.height, shape.depth) = (64, 64, 64)
@@ -138,6 +141,15 @@ public final class AirSolver {
   }
 
   deinit { work.settle() }
+
+  /// The store, made for whoever needs it first.
+  private func cellStore() throws -> CellStore {
+    if let store { return store }
+    let made = try CellStore(box, count: 5, sparse: isSparse, device: device, queue: work.queue, residency: residency), t = made.textures
+    (speed, moving, smoke, one, two) = (t[0], t[1], t[2], t[3], t[4])
+    store = made
+    return made
+  }
 
   // The lists as the shaders take them.
   private struct Step { var box: SIMD4<Float>, cells: SIMD4<Int32>, wind, push, keep: SIMD4<Float>, count: SIMD4<UInt32>, fuel, fire, glow: SIMD4<Float> }
@@ -234,8 +246,8 @@ public final class AirSolver {
     let skins = beside(burning)
     for index in skins { (needed[index], flaming[index]) = (true, true) }
     let changes = tiles.take(needed, most: all ? .max : mostCells / (32 * 32 * 32))
-    var empty = try store.follow(tiles, new: changes.new, gone: changes.gone, step: turn, done: turn - Self.ahead)
-    if steps == 0, seeds == nil, !store.isSparse { empty = tiles.slots.indices.map(tiles.place) }
+    var empty = try cellStore().follow(tiles, new: changes.new, gone: changes.gone, step: turn, done: turn - Self.ahead)
+    if steps == 0, seeds == nil, !isSparse { empty = tiles.slots.indices.map(tiles.place) }
     frame.begin()
     var submitted = false
     defer { if !submitted { frame.command.endCommandBuffer() } }
@@ -423,8 +435,8 @@ public final class AirSolver {
       run.barrier()
       run.time(2, measures)
       // Forth in one step and back in the next, so that no direction always comes first.
-      for (turn, to) in [(0, one), (1, moving), (2, smoke)] {
-        run.textures(speed, [smoke, one, moving][turn], to, two)
+      for (turn, from, to) in [(0, smoke, one), (1, one, moving), (2, moving, smoke)] as [(Int, any MTLTexture, any MTLTexture)] {
+        run.textures(speed, from, to, two)
         run.buffer("ways", 7, offset: 16 * (turn + 3 * (steps % 2)))
         run("carrySmoke", cells)
         run.barrier()
@@ -986,11 +998,11 @@ public final class AirSolver {
   }
   /// What comes in here waits for all that came before: steps, air that is copied, memory that was given to blocks.
   private func begin(_ encoder: any MTL4ComputeCommandEncoder) {
-    encoder.barrier(afterQueueStages: [.dispatch, .blit, .resourceState], beforeStages: [.dispatch, .blit], visibilityOptions: store.isSparse ? [.device, .resourceAlias] : .device)
+    encoder.barrier(afterQueueStages: [.dispatch, .blit, .resourceState], beforeStages: [.dispatch, .blit], visibilityOptions: isSparse ? [.device, .resourceAlias] : .device)
   }
   /// The next step may give memory to blocks that this work still reads as nothing, or take it from some: that waits for it.
   private func end(_ encoder: any MTL4ComputeCommandEncoder) {
-    if store.isSparse { encoder.barrier(afterStages: [.dispatch, .blit], beforeQueueStages: .resourceState, visibilityOptions: [.device, .resourceAlias]) }
+    if isSparse { encoder.barrier(afterStages: [.dispatch, .blit], beforeQueueStages: .resourceState, visibilityOptions: [.device, .resourceAlias]) }
     encoder.endEncoding()
   }
   private func commit(_ frame: AirFrame, times: Bool) {
@@ -1075,7 +1087,7 @@ public final class AirSolver {
     var s = found
     s.cells = box.cells.x * box.cells.y * box.cells.z
     if steps > 0, waiting { s.used = tiles.used.count * 32 * 32 * 32 }
-    s.bytes = store.bytes + 3 * wrong.length + weights.length + [skin, burnt, embers, cells, wet].reduce(0) { $0 + ($1?.length ?? 0) }
+    s.bytes = (store?.bytes ?? 0) + 3 * wrong.length + weights.length + [skin, burnt, embers, cells, wet].reduce(0) { $0 + ($1?.length ?? 0) }
     (s.milliseconds, s.passes) = outcome.withLock { ($0.milliseconds, $0.passes) }
     return s
   }
@@ -1165,9 +1177,11 @@ public final class AirSolver {
   public func read() throws -> Cells {
     try wait()
     let n = box.cells, count = n.x * n.y * n.z
-    guard count <= 32 << 20, let buffer = device.makeBuffer(length: 3 * count * 8, options: .storageModeShared) else { throw EffectError("That is too much to read at once.") }
+    guard count <= 32 << 20 else { throw EffectError("That is too much to read at once.") }
+    guard store != nil else { return Cells(n) }
+    guard let buffer = device.makeBuffer(length: 3 * count * 8, options: .storageModeShared) else { throw EffectError("That is too much to read at once.") }
     try transfer(buffer) { encoder in
-      for (i, texture) in [speed, smoke, one].enumerated() {
+      for (i, texture) in ([speed, smoke, one] as [any MTLTexture]).enumerated() {
         encoder.copy(sourceTexture: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: n.x, height: n.y, depth: n.z),
                      destinationBuffer: buffer, destinationOffset: i * count * 8, destinationBytesPerRow: n.x * 8, destinationBytesPerImage: n.x * n.y * 8)
       }
@@ -1258,9 +1272,9 @@ public final class AirSolver {
     for i in smoky.indices { smoky[i] = seeds[i] }
     flaming = smoky
     let new = tiles.take(seeds).new
-    _ = try store.follow(tiles, new: new, gone: [], step: 0, done: -1)
+    _ = try cellStore().follow(tiles, new: new, gone: [], step: 0, done: -1)
     try transfer(buffer) { encoder in
-      for (i, texture) in [(0, speed), (0, moving), (1, smoke)] {
+      for (i, texture) in [(0, speed), (0, moving), (1, smoke)] as [(Int, any MTLTexture)] {
         encoder.copy(sourceBuffer: buffer, sourceOffset: i * count * 8, sourceBytesPerRow: n.x * 8, sourceBytesPerImage: n.x * n.y * 8,
                      sourceSize: MTLSize(width: n.x, height: n.y, depth: n.z), destinationTexture: texture, destinationSlice: 0, destinationLevel: 0, destinationOrigin: MTLOrigin())
       }
@@ -1300,7 +1314,7 @@ public final class AirSolver {
     }
     let kept = had.used.enumerated().compactMap { n, i in let at = had.place(i) &- way; return had.isInside(at) ? (n: n, from: had.place(i) &* 32, to: at &* 32) : nil }
     // What is worked out from nothing in each step need not come along.
-    let parts = Array(Self.parts(steps)[..<(burns == nil ? 3 : 4)]), textures = [speed, moving, smoke, one]
+    let parts = Array(Self.parts(steps)[..<(burns == nil ? 3 : 4)]), textures = store == nil ? [] : lasting
     let bytes = (parts.last! + 1) * had.used.count * Self.blockBytes, cells = MTLSize(width: 32, height: 32, depth: 32)
     if !kept.isEmpty {
       if (aside?.length ?? 0) < bytes {
@@ -1321,7 +1335,7 @@ public final class AirSolver {
     }
     let before = Set(had.used), after = Set(next.used)
     // The last steps may all be on their way still.
-    let empty = try store.follow(next, new: next.used.filter { !before.contains($0) }, gone: had.used.filter { !after.contains($0) }, step: turn, done: turn - Self.ahead - 1)
+    let empty = try store?.follow(next, new: next.used.filter { !before.contains($0) }, gone: had.used.filter { !after.contains($0) }, step: turn, done: turn - Self.ahead - 1) ?? []
     if !had.used.isEmpty {
       try transfer(aside ?? wrong) { encoder, frame in
         if !empty.isEmpty {
@@ -1394,7 +1408,7 @@ public final class AirSolver {
     guard let buffer = device.makeBuffer(length: max(16, momentBytes), options: .storageModePrivate) else { throw EffectError("There is no memory to keep the air.") }
     let moment = Moment(self, buffer)
     try transfer(buffer) { encoder, frame in
-      for (n, texture) in Dictionary(zip(moment.parts, [speed, moving, smoke, one]), uniquingKeysWith: { a, _ in a }) {
+      for (n, texture) in Dictionary(zip(moment.parts, tiles.used.isEmpty ? [] : lasting), uniquingKeysWith: { a, _ in a }) {
         for (i, index) in tiles.used.enumerated() {
           let at = tiles.place(index) &* 32
           encoder.copy(sourceTexture: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(x: at.x, y: at.y, z: at.z),
@@ -1441,7 +1455,9 @@ public final class AirSolver {
     turn += 1
     // A solver that has done nothing yet waits for what is copied here instead: 0 would say that nobody found anything out.
     let done = max(work.count, 1)
-    let empty = try store.follow(next, new: next.used.filter { !before.contains($0) }, gone: had.used.filter { !after.contains($0) }, step: turn, done: turn - 1)
+    // Air in which nothing has happened yet needs no store.
+    let store = try moment.steps > 0 || !next.used.isEmpty ? cellStore() : self.store
+    let empty = try store?.follow(next, new: next.used.filter { !before.contains($0) }, gone: had.used.filter { !after.contains($0) }, step: turn, done: turn - 1) ?? []
     try transfer(moment.buffer) { encoder, frame in
       if !empty.isEmpty {
         let places = try frame.room("empty", empty.count, of: Block.self, device)
@@ -1462,7 +1478,7 @@ public final class AirSolver {
       encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .blit)
       frame.residency.commit()
       let count = next.used.count
-      for (n, texture) in zip(moment.parts, [speed, moving, smoke, one]) {
+      for (n, texture) in zip(moment.parts, count == 0 ? [] : lasting) {
         for (i, index) in next.used.enumerated() {
           let at = next.place(index) &* 32
           encoder.copy(sourceBuffer: moment.buffer, sourceOffset: (n * count + i) * Self.blockBytes, sourceBytesPerRow: 32 * 8, sourceBytesPerImage: 32 * 32 * 8,
