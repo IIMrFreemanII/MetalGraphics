@@ -42,6 +42,11 @@ public final class MachineRun: @unchecked Sendable {
   private let felt, shown: [Int]
   /// What others did to it on the way from each tick to the next, as far as it was led. Nil for one that goes on by itself.
   private var blows: [MachineBlow]?
+  /// What was near its wheels then, at those ticks at which anything was.
+  private var nears = [Int: [MachineNear]]()
+  /// How the tick after the last known one ends as it was tried with these: that is how it goes when nothing else touches the vehicle.
+  private var trial: (tick: Int, end: UnsafeMutablePointer<Double>)?
+  private lazy var spare = UnsafeMutablePointer<Double>.allocate(capacity: size)
   /// All that a vehicle weighs, in kg, where the middle of that is and how hard it is to turn about it, in the space of its frame as it is drawn. Nil for what does not drive.
   public let whole: (mass: Double, center: SIMD3<Double>, inertia: simd_double3x3)?
 
@@ -65,6 +70,7 @@ public final class MachineRun: @unchecked Sendable {
     self.controls = controls ?? { _, out in for (i, v) in own.enumerated() { out[i] = v } }
   }
   deinit {
+    if blows != nil { spare.deallocate() }
     for p in states + inputs { p.deallocate() }
     for p in scuffs { p.deallocate() }
     scratch.deallocate()
@@ -97,10 +103,12 @@ public final class MachineRun: @unchecked Sendable {
   /// Only so many ticks are still known, for from one on it goes another way.
   private func cut(to known: Int, from tick: Int) {
     count = known
+    trial = nil
     turns.append(tick)
     for k in told.keys where k >= tick { told[k] = nil }
     trail = trail?.cut(after: count - 1)
     if let had = blows { blows!.removeLast(max(0, had.count - tick)) }
+    nears = nears.filter { $0.key < tick }
   }
 
   /// Takes a vehicle that is led from a tick to the next, with what others did to it on that way. When it has been there already, it was told the same then, and there is nothing to do.
@@ -111,6 +119,30 @@ public final class MachineRun: @unchecked Sendable {
       guard tick == count - 1 else { return }
       blows!.append(blow)
       advance()
+    }
+  }
+  /// Where its wheels may touch something on the way from a tick to the next. Empty for a tick that it has not got to, and for what does not drive.
+  public func reaches(at tick: Int) -> [MachineReach] {
+    lock.withLock {
+      if count == 0 { advance() }
+      guard let chassis = solver.chassis, tick >= 0, tick < count else { return [] }
+      solver.load(from: states[tick / block] + (tick % block) * size)
+      return chassis.reaches(pace(tick) / Self.rate)
+    }
+  }
+  /// Tells a vehicle that is led what is near its wheels at the last tick it has got to, and gives what each of these gets from them on the way to the next one: N·s, and N·m·s about its place.
+  /// `held` is what it got from the ground and the others near it, in N·s. That is as if nothing else touched the vehicle; `go` then takes it there, with the same things near it.
+  public func press(from tick: Int, on things: [MachineNear]) -> [(push: SIMD3<Double>, twist: SIMD3<Double>, held: SIMD3<Double>)] {
+    lock.withLock {
+      guard blows != nil else { return [] }
+      if count == 0 { advance() }
+      guard tick == count - 1, solver.chassis != nil else { return things.map { _ in (.zero, .zero, .zero) } }
+      (trial, nears[tick]) = (nil, things.isEmpty ? nil : things)
+      guard !things.isEmpty else { return [] }
+      through(tick)
+      solver.save(into: spare)
+      trial = (tick, spare)
+      return solver.chassis!.given.map { ($0.push * scale, $0.twist * scale, $0.held * scale) }
     }
   }
   /// What others did to it from this tick on is no longer so.
@@ -284,6 +316,7 @@ public final class MachineRun: @unchecked Sendable {
   /// What others do to it in the tick after this one, as its solver takes it. With slow motion its own seconds are longer, and so its speeds are higher than what the others see.
   private func feel(_ tick: Int) {
     guard let blows else { return }
+    solver.chassis?.lay(nears[tick] ?? [], pace: scale)
     guard tick < blows.count, blows[tick] != .none else { solver.chassis?.others = nil; return }
     let b = blows[tick], long = seconds(), push = 1 / (scale * long)
     solver.chassis?.others = (b.impulse * push, b.twist * push, b.shift / long, b.turn / long)
@@ -314,6 +347,12 @@ public final class MachineRun: @unchecked Sendable {
   private var scale = 1.0
   private func seconds() -> Double { scale / Self.rate }
 
+  /// Goes through the tick after a known one.
+  private func through(_ tick: Int) {
+    solver.load(from: states[tick / block] + (tick % block) * size)
+    take(inputs[tick / block] + (tick % block) * width)
+    if let tap { tell(tap, tick) } else { run(from: tick) }
+  }
   /// One more tick.
   private func advance() {
     if count % block == 0, states.count == count / block {
@@ -331,6 +370,7 @@ public final class MachineRun: @unchecked Sendable {
       }
       used = true
       solver.chassis?.others = nil
+      solver.chassis?.lay([], pace: 1)
       take(mine)
       let running = model.running.map { mine[$0] > 0.5 } ?? true
       solver.reset(running: running)
@@ -339,9 +379,8 @@ public final class MachineRun: @unchecked Sendable {
       if breathes { burns = [AfterBurn(warmth: running ? AfterBurn.warm : AfterBurn.cold)] }
     } else {
       let before = count - 1
-      solver.load(from: states[before / block] + (before % block) * size)
-      take(inputs[before / block] + (before % block) * width)
-      if let tap { tell(tap, before) } else { run(from: before) }
+      if let trial, trial.tick == before, let blows, before >= blows.count || blows[before] == .none { solver.load(from: trial.end) } else { through(before) }
+      trial = nil
     }
     solver.save(into: states[count / block] + (count % block) * size)
     if let trail {
