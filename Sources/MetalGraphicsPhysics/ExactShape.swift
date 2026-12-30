@@ -18,8 +18,10 @@ public final class ExactShape: Hashable, Sendable {
   public let cell: Float
   /// About how far the places on its surface lie from each other that are looked at. 0 for what stands.
   let apart: Float
-  /// Half of the box around it in the axes of the body, and the farthest that it reaches from its middle.
-  let half: R3, reach: Float
+  /// Half of the box around it in the axes of the body.
+  public let half: SIMD3<Float>
+  /// The farthest that it reaches from its middle.
+  let reach: Float
   /// What it has against being turned around the axes of the body, for each kilogram.
   let inertia: R3
   /// As the shaders have it (Shaders/Exact.h).

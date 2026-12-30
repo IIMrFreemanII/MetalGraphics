@@ -48,6 +48,32 @@ public final class VehicleGuest: GuestSolver {
     shapes = all.map(\.shape)
     return BodyGuest(numbers, passes: passes, mass: whole.mass, inertia: whole.inertia, center: middle, turn: facing * axes, solver: self)
   }
+  /// Puts it among the bodies of a world, some of which are the `ground` that its machine drives on by itself, together with the level ground that it has wherever nothing is marked as that: all that
+  /// falls there lies on it too.
+  public func join(_ all: inout [RigidBody], on ground: Set<Int>) -> BodyGuest {
+    var floor = level, passes = ground
+    let up = level.rotation.act([0, 1, 0])
+    /// Whether a body lies in the level with all of it, as a plane or a sheet does.
+    func isFlat(_ b: RigidBody) -> Bool {
+      let way = simd_abs(b.rotation.inverse.act(up)), at = abs(dot(b.position - level.position, up))
+      return switch b.shape {
+      case .plane: way.y > 0.99999 && at < 0.001
+      case .box(let half): at + dot(way, half) < 0.001
+      case .exact(let shape): at + dot(way, shape.half) < 0.001
+      default: false
+      }
+    }
+    // What lay on both would be held twice. A plane goes on for ever and takes the place of the level. Under a sheet that is a little lower.
+    let flat = ground.filter { isFlat(all[$0]) }
+    if !flat.contains(where: { all[$0].shape == .plane }) {
+      if !flat.isEmpty { floor.position -= 0.003 * up }
+      passes.insert(all.count)
+      all.append(floor)
+    }
+    let first = all.count
+    all += bodies
+    return guest(Array(first..<all.count), passes: passes, among: all)
+  }
   /// The tick from which it goes another way than that world knows, as when it was steered by hand, or nil: then the world has to work out anew what comes after it (`BodyWorld.changed`).
   public func changed() -> Int? {
     look()

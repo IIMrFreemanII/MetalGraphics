@@ -512,7 +512,7 @@ public final class BodyWorld: SolidWorld {
       let moves = wholes.cut(cuts[done]!)
       hung.append((done, wholes, moves))
     }
-    try solver.resume()
+    solver.resume()
   }
   private func room() throws -> BodySlice {
     for i in idle.indices where isKnownUniquelyReferenced(&idle[i]) && !idle[i].isLent {

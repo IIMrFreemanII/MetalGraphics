@@ -149,6 +149,38 @@ final class VehicleGuestTests: XCTestCase {
     XCTAssertEqual(try level(SceneTransform(position: [0, 0, 5]), [road]).position.y, -21, accuracy: 1e-4)
   }
 
+  /// That comes into the world with it, unless a plane already lies there: what lies on both would be held twice.
+  func testItsLevelGroundComesAlong() throws {
+    let car = try vehicle(), brick = thing("brick", [1, 1, 0], held)
+    func joined(_ ground: [RigidBody]) throws -> (all: [RigidBody], guest: BodyGuest) {
+      let guest = try XCTUnwrap(VehicleGuest(try AssemblyPose(car.assembly!, root: car, among: SceneSurroundings(of: car, in: [car, brick], BodySettings()))))
+      var all = [body(.sphere(0.2), [0, 3, 0], 1)] + ground
+      let made = guest.join(&all, on: Set(1..<all.count))
+      XCTAssertEqual(all.suffix(guest.bodies.count).map(\.id), guest.bodies.map(\.id))
+      XCTAssertEqual(made.bodies, Array(all.count - guest.bodies.count..<all.count))
+      all.removeLast(guest.bodies.count)
+      XCTAssertNoThrow(try BodyWorld(all + guest.bodies, guests: [made]))
+      return (all, made)
+    }
+    let alone = try joined([])
+    XCTAssertEqual(alone.all.count, 2)
+    XCTAssertEqual(alone.all[1].shape, .plane)
+    XCTAssertEqual(alone.all[1].position.y, 0, accuracy: 1e-6)
+    XCTAssertEqual(alone.guest.passes, [1])
+    let plane = body(.plane, [3, 0.0002, 2], 0), low = body(.plane, [3, -0.5, 2], 0), slab = body(.box(half: [2, 0.2, 2]), [0, -0.2, 0], 0)
+    XCTAssertEqual(try joined([plane]).all.count, 2)
+    XCTAssertEqual(try joined([slab, plane]).guest.passes, [1, 2])
+    for ground in [[low], [slab], [slab, low]] {
+      let (all, guest) = try joined(ground)
+      XCTAssertEqual(all.count, 2 + ground.count)
+      XCTAssertEqual(all.last!.position.y, 0, accuracy: 1e-6)
+      XCTAssertEqual(guest.passes, Set(1...ground.count + 1))
+    }
+    let (shape, center) = try RigidShape.standing([[-5, 0, -5], [5, 0, -5], [5, 0, 5], [-5, 0, 5]], [0, 2, 1, 0, 3, 2]), sheet = try joined([body(shape, center, 0)])
+    XCTAssertEqual(sheet.all.count, 3)
+    XCTAssertEqual(sheet.all[2].position.y, -0.003, accuracy: 1e-6)
+  }
+
   func testItDrivesAsAloneWhereItTouchesNothing() throws {
     let car = try vehicle(at: SceneTransform(position: [20, 0, 5], rotation: [0, 40, 0]), keys: ["steer": [RigKey(0, 0), RigKey(1, 0.4), RigKey(2, -0.5)]])
     let one = try drive(car, [body(.box(half: [1, 1, 1]), [0, 1, 0], 50)], duration: 360), alone = try AssemblyPose(car.assembly!, root: car)

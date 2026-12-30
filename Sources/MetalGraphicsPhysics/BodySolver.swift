@@ -151,6 +151,8 @@ final class BodySolver {
 
   private let times = OSAllocatedUnfairLock(initialState: [UInt64: Double]())
   private(set) var submissions = 0, dispatches = 0
+  /// Whether the GPU still holds that a tick was not done: the next piece begins by forgetting it.
+  private var isHalted = false
   var count: Int { input.count }
   private var groups: Int { input.count - input.first }
   private var jointCount: Int { input.joints.count / 6 }
@@ -361,9 +363,10 @@ final class BodySolver {
       }
       encoder.fill(buffer: ctl, range: 0..<ctl.length, value: 0)
     }
+    isHalted = false
   }
   /// Goes on after a tick that was not done, from what that one began with.
-  func resume() throws { try run { encoder, _ in encoder.fill(buffer: ctl, range: 0..<ctl.length, value: 0) } }
+  func resume() { isHalted = true }
   /// What a piece left behind, `last` being what its last tick told. Nil when it was not asked for or there was not enough room for it.
   func state(after piece: Piece, _ last: Numbers, _ slice: BodySlice) -> State? {
     guard let room = piece.copied, last.pairs <= room.pairs, last.rows <= room.rows, let from = piece.frame.contents("copy", of: UInt8.self) else { return nil }
@@ -422,6 +425,10 @@ final class BodySolver {
     if let copied { _ = try frame.room("copy", 8 * n + 32 * jointCount + (TieRoom.kept.strain + TieRoom.kept.forces) * (tied?.input.knots.count ?? 0) + 16 * copied.pairs + (Self.row + Self.mark) * copied.rows, of: UInt8.self, device) }
     guard let encoder = frame.command.makeComputeCommandEncoder() else { frame.command.endCommandBuffer(); throw ComputeError.unavailable }
     encoder.barrier(afterQueueStages: [.dispatch, .blit], beforeStages: [.dispatch, .blit], visibilityOptions: .device)
+    if isHalted {
+      encoder.fill(buffer: ctl, range: 0..<ctl.length, value: 0)
+      encoder.barrier(afterEncoderStages: .blit, beforeEncoderStages: .dispatch)
+    }
     let run = GPUPass(encoder, frame, pipelines)
     var at = (push: 0, free: 0, lead: 0, move: 0)
     frame.needs = []
@@ -470,6 +477,7 @@ final class BodySolver {
       times.withLock { $0[number] = time }
     }
     submissions += 1
+    isHalted = false
     return Piece(number: frame.value, count: orders.count, frame: frame, copied: copied)
   }
   /// The state that the next tick begins with is that before the last `ticks` again: they were not done.

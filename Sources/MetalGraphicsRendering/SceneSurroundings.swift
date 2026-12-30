@@ -131,6 +131,8 @@ extension SceneObject {
 extension AssemblyDefinition {
   /// Whether it drives: its machine has a chassis on wheels.
   public var isVehicle: Bool { machine?.model.chassis != nil }
+  /// How many solid parts the frame of a vehicle has, with which it runs into things.
+  public var solidCount: Int { machine?.model.chassis?.solids.count ?? 0 }
   /// Whether it has tyres that wear, and so smoke where they slide.
   public var hasSmokingTyres: Bool { machine?.model.chassis?.corners.contains { $0.tyre.heat != nil } == true }
   /// Whether it has an engine with an exhaust, in which mixture may burn.
