@@ -22,7 +22,7 @@ public struct AirName: Hashable, Sendable {
   init(_ box: AirBox, fading: Float, cells: Int, pace: Int = 1, isLean: Bool = false, on device: any MTLDevice) {
     var b = Bytes()
     b.add(AirSolver.version)
-    b.all += AirPipelines.mark
+    b.all += airKernels.mark
     b.all += Array("\(device.name) \(ProcessInfo.processInfo.operatingSystemVersionString)".utf8)
     b.add(box.origin)
     b.add(box.cell)
@@ -75,7 +75,7 @@ public struct AirName: Hashable, Sendable {
     var b = Bytes()
     b.all += Array("water".utf8)
     b.add(WaterSolver.version)
-    b.all += AirPipelines.mark
+    b.all += airKernels.mark
     b.all += Array("\(device.name) \(ProcessInfo.processInfo.operatingSystemVersionString)".utf8)
     b.add(box.origin)
     b.add(box.cell)

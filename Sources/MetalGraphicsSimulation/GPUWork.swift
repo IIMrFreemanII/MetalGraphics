@@ -12,12 +12,12 @@ import os
 /// only what Metal says about each piece tells whether it was done.
 ///
 /// Give it work from one thread at a time. Any may ask and wait.
-final class AirWork: @unchecked Sendable {
-  let queue: any MTL4CommandQueue
+package final class GPUWork: @unchecked Sendable {
+  package let queue: any MTL4CommandQueue
   /// The GPU gives it the number of each piece that is over, done or lost. For whoever waits on the GPU.
-  let event: any MTLSharedEvent
+  package let event: any MTLSharedEvent
   /// The number of the last piece.
-  private(set) var count: UInt64 = 0
+  package private(set) var count: UInt64 = 0
 
   private struct State {
     /// The last piece up to which all are done, and those after it that are.
@@ -28,16 +28,16 @@ final class AirWork: @unchecked Sendable {
   /// Has the number `done`, or after a stop the highest there is, so that nobody waits for what does not come.
   private let told: any MTLSharedEvent
 
-  init(on device: any MTLDevice) throws {
+  package init(on device: any MTLDevice) throws {
     // Without a `feedbackQueue` of its own: Metal releases that once too often when the command queue goes (macOS 27.3).
     guard device.supportsFamily(.metal4), let queue = device.makeMTL4CommandQueue(), let event = device.makeSharedEvent(), let told = device.makeSharedEvent() else {
-      throw EffectError("Effects need Metal 4.")
+      throw SimulationError("This needs Metal 4.")
     }
     (self.queue, self.event, self.told) = (queue, event, told)
   }
 
   /// Hands a piece to the GPU and gives its number. `ended` is told how it went, on Metal's thread.
-  func commit(_ command: any MTL4CommandBuffer, ended: @escaping @Sendable (any MTL4CommitFeedback) -> Void) -> UInt64 {
+  package func commit(_ command: any MTL4CommandBuffer, ended: @escaping @Sendable (any MTL4CommitFeedback) -> Void) -> UInt64 {
     count += 1
     let piece = count
     if !isLost, Self.loses() {
@@ -72,22 +72,22 @@ final class AirWork: @unchecked Sendable {
   }
 
   /// The last piece up to which all are done, as far as is known by now.
-  var done: UInt64 { state.withLock { $0.done } }
+  package var done: UInt64 { state.withLock { $0.done } }
   /// Why macOS stopped the GPU at one of the pieces. All after `done` are lost then, and what is handed over later never gets to the GPU: go on with a new one.
-  var stopReason: String? { state.withLock { $0.stopReason } }
+  package var stopReason: String? { state.withLock { $0.stopReason } }
   /// Whether `wait` would have to wait for a piece.
-  func isWaiting(for piece: UInt64) -> Bool { told.signaledValue < piece }
+  package func isWaiting(for piece: UInt64) -> Bool { told.signaledValue < piece }
   /// Waits until a piece is done. Throws when it is lost.
-  func wait(for piece: UInt64) throws {
-    if isWaiting(for: piece), !told.wait(untilSignaledValue: piece, timeoutMS: 20_000) { throw EffectError("The GPU does not answer.") }
+  package func wait(for piece: UInt64) throws {
+    if isWaiting(for: piece), !told.wait(untilSignaledValue: piece, timeoutMS: 20_000) { throw SimulationError("The GPU does not answer.") }
     let (done, reason) = state.withLock { ($0.done, $0.stopReason) }
-    if let reason, piece > done { throw EffectError(reason) }
+    if let reason, piece > done { throw SimulationError(reason) }
   }
   /// Waits until the GPU is through with all pieces, done or lost: what they work with may go then.
-  func settle() { if count > 0 { event.wait(untilSignaledValue: count, timeoutMS: 20_000) } }
+  package func settle() { if count > 0 { event.wait(untilSignaledValue: count, timeoutMS: 20_000) } }
 
   /// For tests: the pieces, of whatever work, that still get to the GPU before one is lost as if macOS had stopped it there. One number for each such stop.
-  static let stops = OSAllocatedUnfairLock(initialState: [Int]())
+  package static let stops = OSAllocatedUnfairLock(initialState: [Int]())
   private var isLost = false
   private static func loses() -> Bool {
     stops.withLock { s in

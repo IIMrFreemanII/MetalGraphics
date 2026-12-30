@@ -1,4 +1,5 @@
 import Foundation
+import os
 import simd
 
 /// SI units. A capsule's spine follows local Y. A plane's local +Y is its front.
@@ -174,16 +175,19 @@ struct RigidInput {
   var jointCount: Int { joints.count / 6 }
   /// The groups that are held together, in the order of the bodies that stand for them after all others.
   var bonds = [UUID]()
-  /// `free` are the bodies that something else moves, and that no bond holds.
-  init(_ bodies: [RigidBody], free: Set<Int> = []) throws {
-    guard (1...4096).contains(bodies.count), Set(bodies.map(\.id)).count == bodies.count else {
+  /// `free` are the bodies that something else moves, and that no bond holds. `most` is how many there may be, those that stand for a group included. With `shares`, hulls that are alike are
+  /// one in `geometry`, and boxes are not in it: their sizes say all.
+  init(_ bodies: [RigidBody], free: Set<Int> = [], most: Int = 4096, shares: Bool = false) throws {
+    guard (1...most).contains(bodies.count), Set(bodies.map(\.id)).count == bodies.count else {
       throw ComputeError.invalidBatch
     }
+    let hulls = shares ? try Self.hulls(bodies) : [:]
+    var places = [[R3]: Int]()
     let ids = Dictionary(uniqueKeysWithValues: bodies.enumerated().map { ($1.id, $0) })
     let held = Self.held(bodies, ids, free)
     bonds = held.map(\.group)
     let n = bodies.count + held.count
-    guard n <= 4096 else { throw ComputeError.invalidBatch }
+    guard n <= most else { throw ComputeError.invalidBatch }
     state = Array(repeating: .zero, count: 4 * n)
     // Below the sizes and inertias: where each lies in the body that stands for its group, with that body's number, and how it is turned in it.
     shapes = Array(repeating: .zero, count: 4 * n)
@@ -205,7 +209,7 @@ struct RigidInput {
       var kind: UInt32 = 0
       var d = R3.zero
       var inertia = R3(repeating: 1)
-      let offset = geometry.count
+      var offset = geometry.count
       var hull: RigidHull?
       switch b.shape {
       case .plane:
@@ -229,26 +233,38 @@ struct RigidInput {
       case .box(let half):
         guard half.min() >= 0.0001, length(half) < 10000 else { throw ComputeError.invalidBatch }
         kind = 3
-        let points = (0..<8).map { k in
-          R3(
-            k & 1 == 0 ? -half.x : half.x, k & 2 == 0 ? -half.y : half.y,
-            k & 4 == 0 ? -half.z : half.z)
+        if shares {
+          let square = half * half
+          inertia = (R3(repeating: square.sum()) - square) / 3
+          d.z = length(half)
+        } else {
+          let points = (0..<8).map { k in
+            R3(
+              k & 1 == 0 ? -half.x : half.x, k & 2 == 0 ? -half.y : half.y,
+              k & 4 == 0 ? -half.z : half.z)
+          }
+          hull = try RigidHull(points)
         }
-        hull = try RigidHull(points)
       case .convex(let points):
         kind = 4
-        hull = try RigidHull(points)
+        hull = try hulls[points] ?? RigidHull(points)
+        if shares {
+          offset = places[points] ?? offset
+          places[points] = offset
+        }
       }
       if let hull {
         let h = hull.vertices.reduce(R3.zero) { simd_max($0, simd_abs($1)) }
         let square = h * h
         inertia = (R3(repeating: square.sum()) - square) / 3
         d.z = hull.vertices.map { length($0) }.max()!
-        geometry.append(
-          R4(Float(hull.vertices.count), Float(hull.faces.count), Float(hull.edges.count), 0))
-        geometry += hull.vertices.map { R4($0, 0) }
-        geometry += hull.faces
-        geometry += hull.edges.map { R4($0) }
+        if offset == geometry.count {
+          geometry.append(
+            R4(Float(hull.vertices.count), Float(hull.faces.count), Float(hull.edges.count), 0))
+          geometry += hull.vertices.map { R4($0, 0) }
+          geometry += hull.faces
+          geometry += hull.edges.map { R4($0) }
+        }
       }
       diameter = max(diameter, 2 * d.z)
       shapes[i] = R4(d, inv)
@@ -273,6 +289,19 @@ struct RigidInput {
       for e in c.impulses { events += [R4(e.impulse, Float(i)), R4(e.lever, Float(e.tick))] }
     }
     for (k, group) in held.enumerated() { hold(group.members, group.strength, as: bodies.count + k, bodies, n) }
+  }
+
+  /// Each hull once, worked out side by side.
+  private static func hulls(_ bodies: [RigidBody]) throws -> [[R3]: RigidHull] {
+    let all = Array(Set(bodies.compactMap { if case .convex(let points) = $0.shape { points } else { nil } }))
+    let made = OSAllocatedUnfairLock(initialState: [[R3]: RigidHull]())
+    DispatchQueue.concurrentPerform(iterations: all.count) { i in
+      guard let hull = try? RigidHull(all[i]) else { return }
+      made.withLock { $0[all[i]] = hull }
+    }
+    let known = made.withLock { $0 }
+    guard known.count == all.count else { throw ComputeError.invalidBatch }
+    return known
   }
 
   private static func held(_ bodies: [RigidBody], _ ids: [UUID: Int], _ free: Set<Int>) -> [(group: UUID, strength: Float, members: [Int])] {

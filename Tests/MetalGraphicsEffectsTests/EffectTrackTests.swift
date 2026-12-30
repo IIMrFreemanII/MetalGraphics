@@ -7,6 +7,7 @@ import Metal
 import XCTest
 import simd
 @testable import MetalGraphicsEffects
+import MetalGraphicsSimulation
 
 /// An effect along the timeline: the same tick is the same air, however one gets there, and nothing is worked out that is known.
 final class EffectTrackTests: XCTestCase {
@@ -351,11 +352,11 @@ final class EffectTrackTests: XCTestCase {
       let store = try EffectStore(folder, spare: 0)
       // Once with so little memory that pictures are packed on the way.
       let track = try EffectTrack(box, fading: 0.2, on: device, memory: EffectMemory(limit: ahead ? 2_000_000_000 : 100_000_000), store: store)
-      AirWork.stops.withLock { $0 = stops }
-      defer { AirWork.stops.withLock { $0 = [] } }
+      GPUWork.stops.withLock { $0 = stops }
+      defer { GPUWork.stops.withLock { $0 = [] } }
       for tick in ticks { XCTAssertTrue(try ahead ? track.prepare(tick, input: input) : track.go(to: tick, input: input)) }
       try track.finish()
-      XCTAssertEqual(AirWork.stops.withLock { $0 }, [], "not all of them came")
+      XCTAssertEqual(GPUWork.stops.withLock { $0 }, [], "not all of them came")
       let kept = track.kept(to: 200), steps = track.steps, seen = try pictures(track), heat = track.burnt(from: 1)
       XCTAssertEqual(kept.disk, 100, "the lost ones were made again on the way, \(stops)")
       if ahead {
@@ -383,8 +384,8 @@ final class EffectTrackTests: XCTestCase {
     let input = input(), track = try EffectTrack(box, on: device, memory: EffectMemory()), calm = try EffectTrack(box, on: device, memory: EffectMemory())
     for tick in [10, 20, 30] { XCTAssertTrue(try calm.go(to: tick, input: input)) }
     // Ten steps and a picture, three times: the last picture is lost. Of a step before it a quick GPU would tell while it is still made, and then it is made again at once.
-    AirWork.stops.withLock { $0 = [32] }
-    defer { AirWork.stops.withLock { $0 = [] } }
+    GPUWork.stops.withLock { $0 = [32] }
+    defer { GPUWork.stops.withLock { $0 = [] } }
     for tick in [10, 20, 30] { XCTAssertTrue(try track.prepare(tick, input: input)) }
     XCTAssertEqual(track.lost, [], "nobody knows yet")
     try track.finish()
@@ -400,8 +401,8 @@ final class EffectTrackTests: XCTestCase {
   }
   func testStoppedAtTheSameTickAgainAndAgainItSaysSo() throws {
     let input = input(), memory = EffectMemory(), track = try EffectTrack(box, on: device, memory: memory), calm = try EffectTrack(box, on: device, memory: EffectMemory())
-    AirWork.stops.withLock { $0 = [7, 7, 7] }
-    defer { AirWork.stops.withLock { $0 = [] } }
+    GPUWork.stops.withLock { $0 = [7, 7, 7] }
+    defer { GPUWork.stops.withLock { $0 = [] } }
     XCTAssertThrowsError(try track.go(to: 40, input: input)) {
       XCTAssertEqual($0.localizedDescription, "macOS stopped the GPU: its work took too long. That was 3 times at the same moment of an effect. "
         + "Larger cells are less work for it. If they do not help, restart the Mac.")

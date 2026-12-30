@@ -1,0 +1,110 @@
+import Foundation
+import simd
+
+/// What pushes one body in one tick, as the shaders take it.
+struct BodyPush {
+  /// N·s, with the number of the body, and N·m·s.
+  var impulse = R4.zero, turn = R4.zero
+  /// How much faster it goes and turns beside that, in m/s and 1/s, whatever it weighs.
+  var speed = R4.zero, spin = R4.zero
+  init(_ body: Int) { impulse.w = Float(bitPattern: UInt32(body)) }
+  var body: Int { Int(impulse.w.bitPattern) }
+}
+
+/// Bodies as the shaders take them (Shaders/Bodies.h).
+struct BodyInput {
+  /// The numbers of the two bodies of a pair go into 32 bits.
+  static let most = 65_536
+  /// How many there are, with those that stand for a group after all others, and the first of these.
+  let count, first: Int
+  /// The groups that are held together.
+  let bonds: [UUID]
+  /// How they begin.
+  let state: [R4]
+  let dims: [R4], tags: [U4], geometry: [R4]
+  /// The planes, then for each body where the list of those that it does not touch begins, and then these lists.
+  let lists: [UInt32], planes: Int
+  /// Those of a colour lie together, and share no body that moves.
+  let joints: [R4], colors: [Range<Int>]
+  /// The side of a cell of the middle size: the usual body fits into one.
+  let cell: Float
+  /// How many can move, and whether any bounces.
+  let loose: Int, bounces: Bool
+  /// What pushes them from outside, by tick.
+  let pushes: [Int: [BodyPush]]
+
+  init(_ bodies: [RigidBody]) throws {
+    let input = try RigidInput(bodies, most: Self.most, shares: true)
+    let n = input.attributes.count, first = bodies.count
+    (count, self.first, bonds, state, tags) = (n, first, input.bonds, input.state, input.attributes)
+    // An empty list has no memory of its own.
+    geometry = input.geometry.isEmpty ? [.zero] : input.geometry
+
+    var dims = input.shapes, sizes = [Float]()
+    for i in 0..<n {
+      let shape = input.shapes[i], turning = input.shapes[n + i]
+      var size = R3.zero
+      if i < first {
+        switch bodies[i].shape {
+        case .plane: break
+        case .sphere(let r): size.x = r
+        case .capsule(let r, let h): size = [r, h, 0]
+        case .box(let half): size = half
+        case .convex(let points): size = points.reduce(.zero) { simd_max($0, simd_abs($1)) }
+        }
+        if input.state[i].w != 0, shape.z > 0 { sizes.append(shape.z) }
+      }
+      dims[i] = R4(size, shape.w)
+      dims[n + i] = R4(turning.x, turning.y, turning.z, i < first ? shape.z : 0)
+    }
+    self.dims = dims
+    sizes.sort()
+    cell = max(1e-4, 1.02 * 2 * ((sizes.isEmpty ? 0.5 : sizes[sizes.count / 2]) + 0.002))
+    loose = sizes.count
+    bounces = bodies.contains { $0.settings.restitution > 0 }
+
+    let flat = (0..<first).filter { input.attributes[$0].x == 0 }
+    var apart = [Int: Set<UInt32>](), taken = [Int: Set<Int>](), byColor = [[Int]]()
+    for k in 0..<input.jointCount {
+      let ids = input.joints[6 * k], a = Int(ids.x), b = Int(ids.y)
+      if ids.w == 0 {
+        apart[a, default: []].insert(UInt32(b))
+        apart[b, default: []].insert(UInt32(a))
+      }
+      let movers = [a, b].filter { input.state[$0].w != 0 }
+      var c = 0
+      while movers.contains(where: { taken[$0]?.contains(c) ?? false }) { c += 1 }
+      for i in movers { taken[i, default: []].insert(c) }
+      if c == byColor.count { byColor.append([]) }
+      byColor[c].append(k)
+    }
+    planes = flat.count
+    var lists = flat.map { UInt32($0) }, partners = [UInt32]()
+    let begin = flat.count + n + 1
+    for i in 0..<n {
+      lists.append(UInt32(begin + partners.count))
+      if let own = apart[i] { partners += own.sorted() }
+    }
+    lists.append(UInt32(begin + partners.count))
+    self.lists = lists + partners
+    var ranges = [Range<Int>](), sorted = [R4]()
+    for one in byColor {
+      ranges.append(sorted.count / 6..<sorted.count / 6 + one.count)
+      for k in one { sorted += input.joints[6 * k..<6 * k + 6] }
+    }
+    (joints, colors) = (sorted, ranges)
+
+    var pushes = [Int: [BodyPush]]()
+    for (i, b) in bodies.enumerated() {
+      var own = [Int: BodyPush]()
+      for e in b.settings.impulses {
+        var push = own[e.tick] ?? BodyPush(i)
+        push.impulse += R4(e.impulse, 0)
+        push.turn += R4(cross(e.lever, e.impulse), 0)
+        own[e.tick] = push
+      }
+      for (tick, push) in own { pushes[tick, default: []].append(push) }
+    }
+    self.pushes = pushes
+  }
+}

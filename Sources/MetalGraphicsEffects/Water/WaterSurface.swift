@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsSimulation
 #if METAL_STAND_IN
 import MetalStandIn
 #else
@@ -12,8 +13,8 @@ import simd
 /// Use it from one thread at a time.
 public final class WaterSurface {
   private let device: any MTLDevice
-  private let work: AirWork
-  private let pipelines: AirPipelines
+  private let work: GPUWork
+  private let pipelines: GPUPipelines
   private let frame: AirFrame
   private let spent = OSAllocatedUnfairLock(initialState: 0.0)
   /// Time on the GPU of the last `make`.
@@ -24,8 +25,8 @@ public final class WaterSurface {
 
   public init(on device: any MTLDevice) throws {
     self.device = device
-    work = try AirWork(on: device)
-    pipelines = try AirPipelines.shared(device)
+    work = try GPUWork(on: device)
+    pipelines = try airKernels.pipelines(on: device)
     frame = try AirFrame(device)
   }
   deinit { work.settle() }
@@ -195,11 +196,11 @@ public final class WaterSurface {
     return try mesh(vertices, 2 * quads, drops, beads, WaterSolver.dropRadius * box.cell)
   }
 
-  private func particles(_ run: AirPass, _ picture: WaterPicture) {
+  private func particles(_ run: GPUPass, _ picture: WaterPicture) {
     if moves { run.buffer("moved", 1) } else { run.table.setAddress(picture.particles.gpuAddress, index: 1) }
   }
   /// The passes that write the mesh, and the drops of so many groups of particles.
-  private func write(_ run: AirPass, _ picture: WaterPicture, rows: Int, vertices: Bool, drops groups: Int) {
+  private func write(_ run: GPUPass, _ picture: WaterPicture, rows: Int, vertices: Bool, drops groups: Int) {
     run.buffer("grid", 0)
     run.buffer("state", 1)
     run.buffer("near", 8)
@@ -229,7 +230,7 @@ public final class WaterSurface {
   }
 
   /// One command buffer with these passes, and waits for it.
-  private func run(_ picture: WaterPicture, _ obstacles: [AirObstacle], _ body: (AirPass) -> Void) throws {
+  private func run(_ picture: WaterPicture, _ obstacles: [AirObstacle], _ body: (GPUPass) -> Void) throws {
     frame.begin()
     var ended = false
     defer { if !ended { frame.command.endCommandBuffer() } }
@@ -238,7 +239,7 @@ public final class WaterSurface {
     for (i, o) in obstacles.enumerated() { solids[i] = try AirSolver.Solid(o.shape, o.position, o.rotation, speed: o.velocity, spin: o.spin, in: frame, device) }
     guard let encoder = frame.command.makeComputeCommandEncoder() else { throw EffectError("The GPU takes no more work.") }
     encoder.barrier(afterQueueStages: [.dispatch, .blit], beforeStages: [.dispatch, .blit], visibilityOptions: .device)
-    body(AirPass(encoder, frame, pipelines))
+    body(GPUPass(encoder, frame, pipelines))
     encoder.endEncoding()
     frame.residency.commit()
     frame.command.endCommandBuffer()

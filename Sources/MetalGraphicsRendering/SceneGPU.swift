@@ -148,6 +148,8 @@ private final class FrameSlot: @unchecked Sendable {
   var hair = [HairStrands]()
   /// The picture from elsewhere that the frame shows: its memory is its owner's.
   var picture: ScenePicture?
+  /// Where the frame has its solid bodies: once let go, its memory is used for other ticks.
+  var poses: KernelMemory?
   var hairSets: (any MTLBuffer)?
   /// The same for smoke that the air carries.
   var airs = [AirVolume]()
@@ -179,7 +181,7 @@ private final class FrameSlot: @unchecked Sendable {
     retained.removeAll(keepingCapacity: true)
     hair.removeAll(keepingCapacity: true)
     airs.removeAll(keepingCapacity: true)
-    picture = nil
+    (picture, poses) = (nil, nil)
     allocator.reset()
     command.beginCommandBuffer(allocator: allocator)
     command.useResidencySet(residency)
@@ -1365,6 +1367,7 @@ public final class SceneGPU {
     mapping.withUnsafeBytes { map.contents().copyMemory(from: $0.baseAddress!, byteCount: bytes) }
     slot.use(map)
     slot.use(slice.buffer)
+    slot.poses = slice.memory
     slot.table.setAddress(slice.buffer.gpuAddress + UInt64(slice.offset),index:0)
     slot.table.setAddress(map.gpuAddress,index:1)
     slot.table.setAddress(output.gpuAddress,index:2)

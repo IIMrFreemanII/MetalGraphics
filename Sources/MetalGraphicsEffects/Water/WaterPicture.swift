@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsSimulation
 #if METAL_STAND_IN
 import MetalStandIn
 #else
@@ -20,10 +21,10 @@ public final class WaterPicture: @unchecked Sendable {
   let blocks: [UInt32]
   /// Spray, foam and bubbles, 16 bytes each (`Bead` in Water.h), some of which are gone.
   private let beads: (buffer: any MTLBuffer, count: Int)?
-  private let made: (by: AirWork, piece: UInt64)?
+  private let made: (by: GPUWork, piece: UInt64)?
   public var bytes: Int { particles.length + (beads?.buffer.length ?? 0) }
 
-  init(_ box: WaterBox, _ particles: any MTLBuffer, count: Int, blocks: [UInt32], beads: (any MTLBuffer, Int)? = nil, made: (AirWork, UInt64)? = nil) {
+  init(_ box: WaterBox, _ particles: any MTLBuffer, count: Int, blocks: [UInt32], beads: (any MTLBuffer, Int)? = nil, made: (GPUWork, UInt64)? = nil) {
     (self.box, self.particles, self.count, self.blocks) = (box, particles, count, blocks)
     self.beads = beads.map { ($0.0, $0.1) }
     self.made = made.map { ($0.0, $0.1) }

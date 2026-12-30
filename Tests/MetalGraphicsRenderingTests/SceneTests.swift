@@ -1,5 +1,6 @@
 import Foundation
 import MetalGraphicsMachines
+import MetalGraphicsPhysics
 import MetalGraphicsRendering
 import XCTest
 import simd
@@ -36,6 +37,29 @@ final class SceneTests: XCTestCase {
     try scene.save(to: file)
     XCTAssertEqual(try RenderScene.load(from: file).mix, scene.mix)
     XCTAssertEqual(try RenderScene.load(from: file), scene)
+  }
+
+  /// How bodies are worked out is saved, and a scene that says nothing of it is saved as before.
+  func testHowItsBodiesAreWorkedOutIsSavedWithTheScene() throws {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+    defer { try? FileManager.default.removeItem(at: file) }
+    func saved(_ scene: RenderScene) throws -> [String: Any] {
+      try scene.save(to: file)
+      return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+    }
+    var box = SceneObject(shape: .cube)
+    box.physics = RigidSettings()
+    var scene = RenderScene(objects: [box])
+    let before = try saved(scene), digest = try scene.digest()
+    XCTAssertNil(before["bodies"])
+    XCTAssertEqual(before["version"] as? Int, 3)
+    XCTAssertNil(try RenderScene.load(from: file).bodies)
+    scene.bodies = BodySettings(steps: 8)
+    XCTAssertEqual(try saved(scene)["version"] as? Int, 20)
+    XCTAssertEqual(try RenderScene.load(from: file), scene)
+    XCTAssertNotEqual(try scene.digest(), digest)
+    scene.bodies?.steps = 5
+    XCTAssertThrowsError(try scene.save(to: file))
   }
 
   func testPicksClosestTransformedPrimitive() {

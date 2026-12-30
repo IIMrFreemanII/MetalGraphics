@@ -28,8 +28,8 @@ public final class SolidField: Equatable, Sendable {
   /// `positions` in metres, three of `indices` for each triangle. The cells get larger than asked for where there would be more than `most` of them.
   /// With `part` the grid is only around what of the thing is between these two corners; what is further away counts for what is inside.
   public convenience init(positions: [SIMD3<Float>], indices: [UInt32], cell wanted: Float, most: Int = SolidField.most, part: (low: SIMD3<Float>, high: SIMD3<Float>)? = nil) throws {
-    guard indices.count >= 12, indices.count % 3 == 0, indices.allSatisfy({ $0 < positions.count }) else { throw EffectError("That is no solid thing.") }
-    guard wanted > 0, positions.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else { throw EffectError("That is no solid thing.") }
+    guard indices.count >= 12, indices.count % 3 == 0, indices.allSatisfy({ $0 < positions.count }) else { throw SimulationError("That is no solid thing.") }
+    guard wanted > 0, positions.allSatisfy({ $0.x.isFinite && $0.y.isFinite && $0.z.isFinite }) else { throw SimulationError("That is no solid thing.") }
     var low = SIMD3<Float>(repeating: .infinity), high = -low, reach: Float = 0
     for i in indices {
       let p = positions[Int(i)]
@@ -37,7 +37,7 @@ public final class SolidField: Equatable, Sendable {
     }
     if let part {
       (low, high) = (simd_max(low, part.low), simd_min(high, part.high))
-      guard all(low .< high) else { throw EffectError("There is nothing of that thing here.") }
+      guard all(low .< high) else { throw SimulationError("There is nothing of that thing here.") }
     }
     var cell = wanted, count = SIMD3<Int>.one
     while true {
@@ -49,17 +49,17 @@ public final class SolidField: Equatable, Sendable {
     // Seen from the first place, in cells.
     let points = positions.map { ($0 - origin) / cell }
     let (inside, isClosed) = Self.inside(points, indices, count)
-    guard isClosed else { throw EffectError("The surface has holes, so there is no telling what is inside.") }
+    guard isClosed else { throw SimulationError("The surface has holes, so there is no telling what is inside.") }
     var all = Self.away(points, indices, count)
     var covered = 0
     for i in all.indices {
       if inside[i] { covered += 1; all[i] = -all[i] }
       all[i] *= cell
     }
-    guard covered > 0 else { throw EffectError("That thing is thinner than a cell.") }
+    guard covered > 0 else { throw SimulationError("That thing is thinner than a cell.") }
     self.init(origin: origin, cell: cell, count: count, distances: all, volume: Float(covered) * cell * cell * cell, reach: reach)
   }
-  init(origin: SIMD3<Float>, cell: Float, count: SIMD3<Int>, distances all: [Float], volume: Float, reach: Float) {
+  package init(origin: SIMD3<Float>, cell: Float, count: SIMD3<Int>, distances all: [Float], volume: Float, reach: Float) {
     (self.origin, self.cell, self.count, distances, self.volume, self.reach) = (origin, cell, count, all, volume, reach)
     var hash = SHA256()
     withUnsafeBytes(of: SIMD4(origin, cell)) { hash.update(bufferPointer: $0) }

@@ -224,6 +224,8 @@ public protocol MTL4ComputeCommandEncoder: AnyObject {
   func setThreadgroupMemoryLength(_ length: Int, index: Int)
   func dispatchThreads(threadsPerGrid: MTLSize, threadsPerThreadgroup: MTLSize)
   func dispatchThreadgroups(threadgroupsPerGrid: MTLSize, threadsPerThreadgroup: MTLSize)
+  /// As many groups as three numbers in a buffer say when it is their turn.
+  func dispatchThreadgroups(indirectBuffer: UInt64, threadsPerThreadgroup: MTLSize)
   func fill(buffer: any MTLBuffer, range: Range<Int>, value: UInt8)
   func copy(sourceBuffer: any MTLBuffer, sourceOffset: Int, destinationBuffer: any MTLBuffer, destinationOffset: Int, size: Int)
   func copy(sourceBuffer: any MTLBuffer, sourceOffset: Int, sourceBytesPerRow: Int, sourceBytesPerImage: Int, sourceSize: MTLSize,
@@ -232,4 +234,8 @@ public protocol MTL4ComputeCommandEncoder: AnyObject {
             destinationBuffer: any MTLBuffer, destinationOffset: Int, destinationBytesPerRow: Int, destinationBytesPerImage: Int)
   func writeTimestamp(granularity: MTL4TimestampGranularity, counterHeap: any MTL4CounterHeap, index: Int)
   func endEncoding()
+}
+
+extension MTL4ComputeCommandEncoder {
+  public func dispatchThreadgroups(indirectBuffer: UInt64, threadsPerThreadgroup: MTLSize) { preconditionFailure("This GPU takes no sizes from its memory.") }
 }

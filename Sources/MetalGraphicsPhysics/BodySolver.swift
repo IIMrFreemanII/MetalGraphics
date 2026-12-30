@@ -1,0 +1,434 @@
+import Foundation
+import MetalGraphicsSimulation
+#if METAL_STAND_IN
+import MetalStandIn
+#else
+import Metal
+#endif
+import os
+import simd
+
+private let bodyKernels = KernelSet(.module, files: ["Bodies.metal", "Contacts.metal", "Joints.metal"], headers: ["Bodies.h"], prefix: "body")
+
+/// Where all bodies are at one tick, as `RigidPoseBuffer` has it. Once nobody holds its memory any more it is used for another tick.
+final class BodySlice {
+  let buffer: any MTLBuffer
+  private(set) var memory: KernelMemory
+  init(_ bytes: Int, _ device: any MTLDevice) throws {
+    guard let buffer = device.makeBuffer(length: bytes, options: .storageModeShared) else { throw ComputeError.allocation }
+    (self.buffer, memory) = (buffer, KernelMemory(buffer))
+  }
+  /// Whether somebody still reads it.
+  var isLent: Bool { !isKnownUniquelyReferenced(&memory) }
+  func write(_ data: Data) { data.withUnsafeBytes { buffer.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) } }
+}
+
+/// Gives ticks of solid bodies to the GPU, and has the memory that they need there. What is in a tick is in Shaders/Bodies.metal; which ticks, and what for, `BodyWorld` knows.
+final class BodySolver {
+  /// What the shaders count in a tick, in the order of Bodies.h.
+  struct Numbers {
+    var halt, pairs, rows, fresh, deepest, points, known, sunk, levels, left, colors, error, bounces, x, y, z: UInt32
+    static let morePairs: UInt32 = 1, moreRows: UInt32 = 2, moreColors: UInt32 = 4, breaks: UInt32 = 8, lost: UInt32 = 16
+  }
+  /// A tick: from which slice to which, which groups no longer hold in it, and what pushes.
+  struct Order { let from, to: BodySlice; var frees = [Int](), pushes = [BodyPush]() }
+  /// Ticks that were given to the GPU together.
+  struct Piece {
+    let number: UInt64, count: Int
+    fileprivate let frame: GPUFrame
+    /// For how many pairs and rows there was room in the copy of the state after it, if there is one.
+    fileprivate let copied: (pairs: Int, rows: Int)?
+  }
+  /// All that a tick begins with.
+  struct State {
+    var slice, spans, pulls: Data
+    var pairs = Data(), rows = Data(), marks = Data()
+    var bytes: Int { slice.count + spans.count + pulls.count + pairs.count + rows.count + marks.count }
+  }
+  private struct World { var count, room: U4, pull, soft, loose, grid: R4, pushes: U4 }
+  /// As the shaders have them, in bytes.
+  private static let row = 96, mark = 64, arm = 128
+  /// The last colour, of rows that found none.
+  private static let last = 31
+  /// In which place of `sizes` something begins.
+  private static let ofPairs = 0, ofRows = 1, ofFresh = 2, ofColors = 3, ofBounces = 35, sizes = 67
+  /// How a row or a joint is solved. For a joint the last is `rest` once more, and tells how much is wrong.
+  private static let rest = 0, again = 1, apart = 2, bounce = 3, told = 3
+  /// How often rows without a colour bid for one.
+  private static let rounds = 10
+  /// How many pieces may be on their way at once.
+  static let ahead = 3
+  /// The length of a tick in seconds.
+  static let tick: Float = 1 / 120
+  /// What is close to something touches it, in metres.
+  static let near: Float = 0.002
+
+  let input: BodyInput
+  let steps: Int
+  let device: any MTLDevice
+  private let pipelines: GPUPipelines
+  private var work: GPUWork
+  private var frames: [GPUFrame]
+  private let residency: any MTLResidencySet
+  private let world: World
+  private let cells: Int
+
+  /// What a tick leaves for the next: the one is read while the other is written.
+  private struct Side { var spans, pulls, pairs, rows, marks: any MTLBuffer }
+  private var sides = [Side](), turn = 0
+  private(set) var room = (pairs: 0, rows: 0)
+  private let dims, tags, geometry, lists, joints, passes: any MTLBuffer
+  private let bounds, heads, next, base, given, bids, hits, bins, sizes, ctl: any MTLBuffer
+  private var arms, fresh, sorted: any MTLBuffer
+  /// How many colours are sent. With fewer than there are a tick is given again.
+  var colors = 8
+
+  private let times = OSAllocatedUnfairLock(initialState: [UInt64: Double]())
+  private(set) var submissions = 0, dispatches = 0
+  var count: Int { input.count }
+  private var groups: Int { input.count - input.first }
+  private var jointCount: Int { input.joints.count / 6 }
+
+  init(_ input: BodyInput, gravity: R3, steps: Int, on device: any MTLDevice) throws {
+    (self.input, self.steps, self.device) = (input, steps, device)
+    pipelines = try bodyKernels.pipelines(on: device)
+    work = try GPUWork(on: device)
+    frames = try (0..<Self.ahead).map { _ in try GPUFrame(device) }
+    residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
+    let n = input.count
+    var cells = 256
+    while cells < 2 * n { cells *= 2 }
+    self.cells = cells
+    // Contacts are springs that a small step can still follow, and so are joints, of half the pitch (Catto, Soft Constraints, 2011; Solver2D, 2024).
+    let h = Self.tick / Float(steps)
+    func soft(_ hertz: Float, _ damping: Float) -> R4 {
+      let turns = 2 * .pi * hertz, a = 2 * damping + h * turns, b = h * turns * a, c = 1 / (1 + b)
+      return R4(turns / a, b * c, c, 3)
+    }
+    world = World(count: U4(UInt32(n), UInt32(input.first), UInt32(input.planes), UInt32(cells)), room: .zero, pull: R4(gravity, h), soft: soft(0.25 / h, 2), loose: soft(0.125 / h, 2),
+                  grid: R4(input.cell, 1 / input.cell, Self.tick, 0), pushes: .zero)
+
+    var made = [any MTLBuffer]()
+    func fixed<T>(_ values: [T]) throws -> any MTLBuffer {
+      let bytes = values.count * MemoryLayout<T>.stride
+      guard let b = device.makeBuffer(length: max(16, bytes), options: .storageModeShared) else { throw ComputeError.allocation }
+      values.withUnsafeBytes { if let from = $0.baseAddress { b.contents().copyMemory(from: from, byteCount: bytes) } }
+      made.append(b)
+      return b
+    }
+    func own(_ bytes: Int) throws -> any MTLBuffer {
+      let b = try Self.own(bytes, device)
+      made.append(b)
+      return b
+    }
+    (dims, tags, geometry, lists, joints) = try (fixed(input.dims), fixed(input.tags), fixed(input.geometry), fixed(input.lists), fixed(input.joints))
+    // What a kernel is told: for each colour its number and each way to solve it, and for each colour of joints its first one and the same.
+    var told = [U4]()
+    for c in 0..<32 { for how in 0..<4 { told.append(U4(UInt32(c), UInt32(how), 0, 0)) } }
+    for c in input.colors {
+      for how in 0..<3 { told.append(U4(UInt32(c.lowerBound), UInt32(how), 0, 0)) }
+      told.append(U4(UInt32(c.lowerBound), UInt32(Self.rest), 1, 0))
+    }
+    passes = try fixed(told)
+    (bounds, heads, next, base, given, bids) = try (own(48 * n), own(4 * cells), own(4 * n), own(32 * n), own(32 * n), own(12 * n))
+    (hits, bins, sizes, ctl) = try (own(4 * (n - input.first)), own(4 * 96), own(12 * Self.sizes), own(64))
+    (arms, fresh, sorted) = (ctl, ctl, ctl)
+    for b in made { residency.addAllocation(b) }
+    work.queue.addResidencySet(residency)
+    try grow(pairs: 8 * input.loose + 1024, rows: 4 * input.loose + 512, keeping: (0, 0))
+  }
+  deinit { work.settle() }
+
+  // MARK: Memory
+
+  private static func own(_ bytes: Int, _ device: any MTLDevice) throws -> any MTLBuffer {
+    guard let b = device.makeBuffer(length: max(16, bytes), options: .storageModePrivate) else { throw ComputeError.allocation }
+    return b
+  }
+  /// How many bytes it has on the GPU, but for the slices.
+  var bytes: Int {
+    let still: [any MTLBuffer] = [dims, tags, geometry, lists, joints, passes, bounds, heads, next, base, given, bids, hits, bins, sizes, ctl, arms, fresh, sorted]
+    return still.reduce(0) { $0 + $1.length } + sides.reduce(0) { $0 + $1.spans.length + $1.pulls.length + $1.pairs.length + $1.rows.length + $1.marks.length }
+  }
+  /// Makes room for more pairs and rows, while nothing is on its way. `keeping` is how many there are of what the next tick begins with.
+  func grow(pairs: Int, rows: Int, keeping: (pairs: Int, rows: Int)) throws {
+    let new = (pairs: max(pairs, room.pairs), rows: max(rows, room.rows)), n = count, had = sides
+    guard new != room else { return }
+    func side(_ old: Side?) throws -> Side {
+      try Side(spans: old?.spans ?? Self.own(8 * n, device), pulls: old?.pulls ?? Self.own(32 * jointCount, device), pairs: Self.own(16 * new.pairs, device),
+               rows: Self.own(Self.row * new.rows, device), marks: Self.own(Self.mark * new.rows, device))
+    }
+    let made = try had.isEmpty ? [side(nil), side(nil)] : had.map(side)
+    let more = try (arms: Self.own(Self.arm * new.rows, device), fresh: Self.own(8 * new.rows, device), sorted: Self.own(4 * new.rows, device))
+    func sized(_ sides: [Side], _ others: [any MTLBuffer]) -> [any MTLBuffer] { sides.flatMap { [$0.pairs, $0.rows, $0.marks] } + others }
+    let added = sized(made, [more.arms, more.fresh, more.sorted]) + (had.isEmpty ? made.flatMap { [$0.spans, $0.pulls] } : [])
+    func drop(_ old: [any MTLBuffer]) {
+      for b in old { residency.removeAllocation(b) }
+      residency.commit()
+    }
+    for b in added { residency.addAllocation(b) }
+    residency.commit()
+    if !had.isEmpty {
+      let (from, to) = (had[turn], made[turn])
+      do {
+        try run { encoder, _ in
+          for (a, b, bytes) in [(from.pairs, to.pairs, 16 * keeping.pairs), (from.rows, to.rows, Self.row * keeping.rows), (from.marks, to.marks, Self.mark * keeping.rows)] where bytes > 0 {
+            encoder.copy(sourceBuffer: a, sourceOffset: 0, destinationBuffer: b, destinationOffset: 0, size: bytes)
+          }
+        }
+      } catch {
+        work.settle()
+        drop(added)
+        throw error
+      }
+      drop(sized(had, [arms, fresh, sorted]))
+    }
+    (sides, room) = (made, new)
+    (arms, fresh, sorted) = more
+  }
+  /// Work beside the ticks, while nothing else is on its way, and waits for it.
+  private func run(_ body: (any MTL4ComputeCommandEncoder, GPUFrame) throws -> Void) throws {
+    let frame = try GPUFrame(device)
+    frame.begin()
+    guard let encoder = frame.command.makeComputeCommandEncoder() else { frame.command.endCommandBuffer(); throw ComputeError.unavailable }
+    encoder.barrier(afterQueueStages: [.dispatch, .blit], beforeStages: [.dispatch, .blit], visibilityOptions: .device)
+    defer { if frame.value == 0 { encoder.endEncoding(); frame.command.endCommandBuffer() } }
+    try body(encoder, frame)
+    frame.residency.commit()
+    encoder.endEncoding()
+    frame.command.endCommandBuffer()
+    frame.value = work.commit(frame.command) { [frame] _ in withExtendedLifetime(frame) {} }
+    submissions += 1
+    try work.wait(for: frame.value)
+  }
+
+  // MARK: States
+
+  /// What the first tick begins with.
+  var start: State {
+    State(slice: input.state.withUnsafeBytes { Data($0) }, spans: Data(count: 8 * count), pulls: Data(count: 32 * jointCount))
+  }
+  /// Begins with a state, while nothing is on its way, and after a tick that was not done.
+  func load(_ state: State, _ slice: BodySlice) throws {
+    try grow(pairs: state.pairs.count / 16, rows: state.rows.count / Self.row, keeping: (0, 0))
+    slice.write(state.slice)
+    let side = sides[turn], parts = [(state.spans, side.spans), (state.pulls, side.pulls), (state.pairs, side.pairs), (state.rows, side.rows), (state.marks, side.marks)]
+    try run { encoder, frame in
+      let to = try frame.room("state", state.bytes, of: UInt8.self, device)
+      var at = 0
+      for (data, buffer) in parts where !data.isEmpty {
+        data.withUnsafeBytes { UnsafeMutableRawPointer(to + at).copyMemory(from: $0.baseAddress!, byteCount: $0.count) }
+        encoder.copy(sourceBuffer: frame.buffer("state"), sourceOffset: at, destinationBuffer: buffer, destinationOffset: 0, size: data.count)
+        at += data.count
+      }
+      encoder.fill(buffer: ctl, range: 0..<64, value: 0)
+    }
+  }
+  /// Goes on after a tick that was not done, from what that one began with.
+  func resume() throws { try run { encoder, _ in encoder.fill(buffer: ctl, range: 0..<64, value: 0) } }
+  /// What a piece left behind, `last` being what its last tick told. Nil when it was not asked for or there was not enough room for it.
+  func state(after piece: Piece, _ last: Numbers, _ slice: BodySlice) -> State? {
+    guard let room = piece.copied, last.pairs <= room.pairs, last.rows <= room.rows, let from = piece.frame.contents("copy", of: UInt8.self) else { return nil }
+    var at = 0
+    func part(_ each: Int, _ count: Int, of all: Int) -> Data {
+      defer { at += each * all }
+      return Data(bytes: from + at, count: each * count)
+    }
+    let spans = part(8, count, of: count), pulls = part(32, jointCount, of: jointCount), pairs = part(16, Int(last.pairs), of: room.pairs)
+    return State(slice: Data(bytes: slice.memory.contents, count: 64 * count), spans: spans, pulls: pulls, pairs: pairs,
+                 rows: part(Self.row, Int(last.rows), of: room.rows), marks: part(Self.mark, Int(last.rows), of: room.rows))
+  }
+
+  // MARK: Pieces
+
+  /// Whether a piece is done, or lost.
+  func isOver(_ piece: Piece) -> Bool { !work.isWaiting(for: piece.number) }
+  /// Why macOS stopped the GPU. Then `restart()`, and `load` a state.
+  var stopReason: String? { work.stopReason }
+  func restart() throws {
+    work.settle()
+    work = try GPUWork(on: device)
+    frames = try (0..<Self.ahead).map { _ in try GPUFrame(device) }
+    work.queue.addResidencySet(residency)
+  }
+  /// Waits for a piece. What its ticks told, the groups that no longer hold after the last of them, and how many milliseconds the GPU took.
+  func wait(for piece: Piece) throws -> (told: [Numbers], broken: [Int], milliseconds: Double) {
+    try work.wait(for: piece.number)
+    let told = piece.frame.contents("records", of: Numbers.self)!, broken = groups > 0 ? piece.frame.contents("broken", of: UInt32.self)! : nil
+    piece.frame.needs = []
+    return ((0..<piece.count).map { told[$0] }, (0..<groups).filter { broken![$0] != 0 }, times.withLock { $0.removeValue(forKey: piece.number) } ?? 0)
+  }
+
+  /// Gives ticks to the GPU, one after the other. `copying` asks for the state after them, with room for so many pairs and rows. There may be no more than `ahead` pieces on their way.
+  func send(_ orders: [Order], copying: (pairs: Int, rows: Int)? = nil) throws -> Piece {
+    let frame = frames[submissions % Self.ahead], n = count
+    try work.wait(for: frame.value)
+    frame.begin()
+    let worlds = try frame.room("worlds", orders.count, of: World.self, device), pushes = try frame.room("pushes", orders.reduce(0) { $0 + $1.pushes.count }, of: BodyPush.self, device)
+    let frees = try frame.room("frees", groups * orders.reduce(0) { $0 + ($1.frees.isEmpty ? 0 : 1) }, of: UInt32.self, device)
+    _ = try frame.room("records", orders.count, of: Numbers.self, device)
+    if groups > 0 { try frame.room("broken", groups, of: UInt32.self, device).update(repeating: 0, count: groups) }
+    let copied = copying.map { (pairs: min($0.pairs, room.pairs), rows: min($0.rows, room.rows)) }
+    if let copied { _ = try frame.room("copy", 8 * n + 32 * jointCount + 16 * copied.pairs + (Self.row + Self.mark) * copied.rows, of: UInt8.self, device) }
+    guard let encoder = frame.command.makeComputeCommandEncoder() else { frame.command.endCommandBuffer(); throw ComputeError.unavailable }
+    encoder.barrier(afterQueueStages: [.dispatch, .blit], beforeStages: [.dispatch, .blit], visibilityOptions: .device)
+    let run = GPUPass(encoder, frame, pipelines)
+    var push = 0, free = 0
+    frame.needs = []
+    for (k, order) in orders.enumerated() {
+      for slice in [order.from, order.to] { frame.residency.addAllocation(slice.buffer); frame.needs.append(slice) }
+      var w = world
+      w.room = U4(UInt32(room.pairs), UInt32(room.rows), UInt32(colors), UInt32(jointCount))
+      w.pushes = U4(UInt32(order.pushes.count), UInt32(k), UInt32(steps), 0)
+      worlds[k] = w
+      for (i, p) in order.pushes.enumerated() { pushes[push + i] = p }
+      if !order.frees.isEmpty {
+        for i in 0..<groups { frees[free + i] = 0 }
+        for g in order.frees { frees[free + g] = 1 }
+      }
+      encode(order, k, push, free, run)
+      push += order.pushes.count
+      free += order.frees.isEmpty ? 0 : groups
+      turn = 1 - turn
+    }
+    if let copied {
+      encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .blit)
+      let side = sides[turn], to = frame.buffer("copy")
+      var at = 0
+      for (from, bytes) in [(side.spans, 8 * n), (side.pulls, 32 * jointCount), (side.pairs, 16 * copied.pairs), (side.rows, Self.row * copied.rows), (side.marks, Self.mark * copied.rows)] where bytes > 0 {
+        encoder.copy(sourceBuffer: from, sourceOffset: 0, destinationBuffer: to, destinationOffset: at, size: bytes)
+        at += bytes
+      }
+    }
+    encoder.endEncoding()
+    frame.residency.commit()
+    frame.command.endCommandBuffer()
+    frame.value = work.commit(frame.command) { [pipelines, frame, times, number = work.count + 1] feedback in
+      withExtendedLifetime((pipelines, frame)) {}
+      let time = (feedback.gpuEndTime - feedback.gpuStartTime) * 1000
+      times.withLock { $0[number] = time }
+    }
+    submissions += 1
+    return Piece(number: frame.value, count: orders.count, frame: frame, copied: copied)
+  }
+  /// The state that the next tick begins with is that before the last `ticks` again: they were not done.
+  func takeBack(_ ticks: Int) { if ticks % 2 == 1 { turn = 1 - turn } }
+
+  /// One tick, as Bodies.metal has it.
+  private func encode(_ order: Order, _ k: Int, _ push: Int, _ free: Int, _ run: GPUPass) {
+    let n = count, old = sides[turn], new = sides[1 - turn], table = run.table, from = order.from.buffer
+    func set(_ list: KeyValuePairs<Int, any MTLBuffer>) { for (i, b) in list { table.setAddress(b.gpuAddress, index: i) } }
+    func row(_ name: String, _ count: Int) { run.row(name, count); dispatches += 1 }
+    func one(_ name: String) { run.single(name, threads: 1); dispatches += 1 }
+    func sized(_ name: String, _ place: Int, width: Int = 64) { run.indirect(name, sizes.gpuAddress + UInt64(12 * place), width: width); dispatches += 1 }
+    func pass(_ x: Int, _ how: Int = 0) { table.setAddress(passes.gpuAddress + UInt64(16 * (4 * x + how)), index: 4) }
+
+    run.buffer("worlds", 0, offset: k * MemoryLayout<World>.stride)
+    set([1: order.to.buffer, 2: dims, 3: tags, 5: ctl, 9: from, 11: given, 13: bids, 14: hits])
+    row("bodyStart", n)
+    set([9: heads])
+    row("bodyClear", cells)
+    if jointCount > 0 {
+      set([9: old.pulls, 12: new.pulls])
+      row("bodyJointStart", 2 * jointCount)
+    }
+    run.barrier()
+    if !order.frees.isEmpty {
+      run.buffer("frees", 8, offset: 4 * free)
+      row("bodyFree", n)
+      run.barrier()
+    }
+    if !order.pushes.isEmpty {
+      run.buffer("pushes", 8, offset: push * MemoryLayout<BodyPush>.stride)
+      row("bodyPush", order.pushes.count)
+      run.barrier()
+      if groups > 0 {
+        one("bodyPushHeld")
+        run.barrier()
+      }
+    }
+
+    // What may touch, where it does, and a colour for each two that do.
+    set([6: new.pairs, 7: new.spans, 8: bounds, 9: heads, 10: next, 11: lists])
+    row("bodyReach", n)
+    run.barrier()
+    row("bodyInsert", n)
+    run.barrier()
+    row("bodyFind", n)
+    run.barrier()
+    pass(0)
+    set([11: bins, 12: sizes])
+    one("bodySizes")
+    run.barrier()
+    set([4: geometry, 7: new.rows, 8: new.marks, 9: old.spans, 10: old.pairs, 11: old.rows, 12: old.marks, 14: fresh, 15: arms])
+    sized("bodyMeet", Self.ofPairs)
+    run.barrier()
+    pass(1)
+    set([11: bins, 12: sizes])
+    one("bodySizes")
+    run.barrier()
+    for i in 0..<Self.rounds {
+      pass(i % 2)
+      sized("bodyBid", Self.ofFresh)
+      run.barrier()
+      sized("bodyTake", Self.ofFresh)
+      run.barrier()
+    }
+    set([10: sorted])
+    sized("bodyCount", Self.ofRows)
+    run.barrier()
+    one("bodyRanges")
+    run.barrier()
+    sized("bodySort", Self.ofRows)
+    run.barrier()
+    one("bodyOrder")
+    run.barrier()
+
+    set([6: joints, 8: base, 9: from, 12: new.pulls, 13: given])
+    func join(_ how: Int) {
+      for (i, c) in input.colors.enumerated() {
+        pass(32 + i, how)
+        row("bodyJoint", c.count)
+        run.barrier()
+      }
+    }
+    func press(_ how: Int) {
+      let first = how == Self.bounce ? Self.ofBounces : Self.ofColors
+      for c in 0..<colors {
+        pass(c, how)
+        sized("bodyPress", first + c)
+        run.barrier()
+      }
+      pass(Self.last, how)
+      sized("bodyPressLast", first + Self.last, width: 1)
+      run.barrier()
+    }
+    for step in 0..<steps {
+      pass(step == 0 ? 0 : 1)
+      row("bodyPull", n)
+      run.barrier()
+      join(Self.again)
+      if step == 0 { press(Self.again) }
+      join(Self.apart)
+      press(Self.apart)
+      row("bodyDrift", n)
+      run.barrier()
+      join(step == steps - 1 ? Self.told : Self.rest)
+      press(Self.rest)
+    }
+    if input.bounces { press(Self.bounce) }
+
+    row("bodyEnd", n)
+    if groups > 0 {
+      set([14: hits])
+      sized("bodyHits", Self.ofRows)
+      run.barrier()
+      run.buffer("broken", 8)
+      row("bodyBreak", groups)
+    }
+    run.barrier()
+    run.buffer("records", 8)
+    row("bodyRecord", 16)
+    run.barrier()
+  }
+}

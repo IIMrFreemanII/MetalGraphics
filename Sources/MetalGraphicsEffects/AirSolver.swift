@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsSimulation
 #if METAL_STAND_IN
 import MetalStandIn
 #else
@@ -7,6 +8,9 @@ import Metal
 import os
 import ProfilerRuntime
 import simd
+
+/// The stops that tests of an app ask for: from another package they do not see `GPUWork`.
+enum AirWork { static var stops: OSAllocatedUnfairLock<[Int]> { GPUWork.stops } }
 
 /// Air that flows and carries heat and smoke, worked out on the GPU step by step. docs/Effects.md says how.
 ///
@@ -46,9 +50,9 @@ public final class AirSolver {
   private var hasClock = false
 
   private let device: any MTLDevice
-  private let work: AirWork
+  private let work: GPUWork
   private let residency: any MTLResidencySet
-  private let pipelines: AirPipelines
+  private let pipelines: GPUPipelines
   private let all: Bool
   private var tiles: CellTiles
   /// Nil until the first step, for it may take gigabytes, and there are rooms in which nothing ever smokes: a car has two.
@@ -114,12 +118,12 @@ public final class AirSolver {
   /// `all` works out every block, whether it needs it or not. `sparse` says whether memory comes only with the blocks that are used; without it that goes by
   /// the size of the box.
   public init(_ box: AirBox, on device: any MTLDevice, all: Bool = false, sparse: Bool? = nil) throws {
-    work = try AirWork(on: device)
+    work = try GPUWork(on: device)
     self.box = box
     self.device = device
     self.all = all
     residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
-    pipelines = try AirPipelines.shared(device)
+    pipelines = try airKernels.pipelines(on: device)
     tiles = CellTiles(box)
     smoky = Array(repeating: false, count: tiles.slots.count)
     flaming = smoky
@@ -252,7 +256,7 @@ public final class AirSolver {
     var submitted = false
     defer { if !submitted { frame.command.endCommandBuffer() } }
     guard let encoder = frame.command.makeComputeCommandEncoder() else { throw EffectError("The GPU takes no more work.") }
-    let run = AirPass(encoder, frame, pipelines)
+    let run = GPUPass(encoder, frame, pipelines)
     var ended = false
     defer { if !ended { encoder.endEncoding() } }
     begin(encoder)
@@ -544,7 +548,7 @@ public final class AirSolver {
   }
 
   /// The pressure that lets no air be squeezed, by a multigrid: from the smallest cells down to whole blocks and up again.
-  private func solve(_ run: AirPass, _ count: Int, rounds: Int) {
+  private func solve(_ run: GPUPass, _ count: Int, rounds: Int) {
     func level(_ l: Int, _ m: Int) {
       run.table.setAddress(pressure.gpuAddress + offset(l), index: 5)
       run.table.setAddress(wrong.gpuAddress + offset(l), index: 6)
@@ -680,7 +684,7 @@ public final class AirSolver {
     embers = made
   }
   /// Finds out where the water is, over all that it can get to and all that burns, for that may be wet for longer.
-  private func rain(_ water: [WaterPicture], _ burning: [AirBurning], _ run: AirPass, _ encoder: any MTL4ComputeCommandEncoder) throws {
+  private func rain(_ water: [WaterPicture], _ burning: [AirBurning], _ run: GPUPass, _ encoder: any MTL4ComputeCommandEncoder) throws {
     // A tap that has not opened yet has no drops: then there is no water.
     let water = water.filter { $0.count > 0 }
     let frame = run.frame, told = try frame.room("wet", max(1, water.count), of: Wet.self, device), h = box.cell
@@ -916,7 +920,7 @@ public final class AirSolver {
     for t in memory.all { frame.residency.addAllocation(t) }
     frame.residency.commit()
     guard let encoder = frame.command.makeComputeCommandEncoder() else { throw EffectError("The GPU takes no more work.") }
-    let run = AirPass(encoder, frame, pipelines)
+    let run = GPUPass(encoder, frame, pipelines)
     begin(encoder)
     let constants = try frame.room("step", 1, of: Step.self, device)
     constants[0] = settings(Self.tick, .zero, AirWeather(), self.burns)
@@ -1224,7 +1228,7 @@ public final class AirSolver {
     var submitted = false
     defer { if !submitted { frame.command.endCommandBuffer() } }
     guard let encoder = frame.command.makeComputeCommandEncoder() else { throw EffectError("The GPU takes no more work.") }
-    let run = AirPass(encoder, frame, pipelines)
+    let run = GPUPass(encoder, frame, pipelines)
     begin(encoder)
     try frame.room("step", 1, of: Step.self, device)[0] = settings(Self.tick, gust, AirWeather(), burns)
     let list = try frame.room("places", places.count, of: SIMD4<Float>.self, device)
@@ -1342,7 +1346,7 @@ public final class AirSolver {
           let places = try frame.room("empty", empty.count, of: Block.self, device)
           for (i, at) in empty.enumerated() { places[i] = Block(at: SIMD4(SIMD3<Int32>(truncatingIfNeeded: at &* 32), 0), of: .zero) }
           frame.residency.commit()
-          let run = AirPass(encoder, frame, pipelines)
+          let run = GPUPass(encoder, frame, pipelines)
           run.buffer("empty", 1)
           run.textures(speed, moving, smoke, one, two)
           run("clear", [32, 32, 32 * empty.count])
@@ -1463,7 +1467,7 @@ public final class AirSolver {
         let places = try frame.room("empty", empty.count, of: Block.self, device)
         for (i, at) in empty.enumerated() { places[i] = Block(at: SIMD4(SIMD3<Int32>(truncatingIfNeeded: at &* 32), 0), of: .zero) }
         frame.residency.commit()
-        let run = AirPass(encoder, frame, pipelines)
+        let run = GPUPass(encoder, frame, pipelines)
         run.buffer("empty", 1)
         run.textures(speed, moving, smoke, one, two)
         run("clear", [32, 32, 32 * empty.count])

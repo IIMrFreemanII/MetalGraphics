@@ -16,7 +16,7 @@ since both ways have other files in the same targets.
 
 Nothing has moved. `Package.swift` begins with the package as it always was. On Linux, or with `MG_HEADLESS=1`, a block at its end then
 
-- keeps only the targets named there: `MetalGraphicsRendering`, `Geometry`, `Machines`, `Physics`, `Effects`, `Sound`, `Hair`, `Quads`, `Nodes`, `Meshlets`,
+- keeps only the targets named there: `MetalGraphicsRendering`, `Geometry`, `Machines`, `Physics`, `Effects`, `Simulation`, `Sound`, `Hair`, `Quads`, `Nodes`, `Meshlets`,
   `AutomationProtocol`, `AppGraph`, and `MetalGraphicsLib`, `MetalGraphicsAutomation` and `ProfilerRuntime` in another form;
 - leaves out the files that it names for each, which need Metal, a window or a framework of Apple's;
 - takes in the folder `Headless` of each target, which the ordinary build leaves out. A file there stands in for one that is left out, under the same name;
@@ -37,14 +37,15 @@ So a file says `import simd` everywhere.
 | The hairs of a groom, `GroomCook(on:)` | the same, as smoke and fire below. Without a GPU `GroomCook()`: on the processor, by the Swift that the tests hold the shaders to |
 | Raised letters by Core Text | from a TrueType file, JetBrains Mono, as long as the Mac's |
 | Recipes as Swift, which an app compiles while it runs | not there: it takes a compiler. Saved ones and their sliders work |
-| Smoke and fire of `MetalGraphicsEffects` | the same Swift and the same shaders. `Packages/LinuxSupport` ▸ `MetalStandIn` has the few of Metal's names that they use as protocols, and the app says what is behind them: `standInDevice.set { … }`, with `SwiftCUDA`'s `MetalDevice`. Without one: `EffectError` |
+| Smoke and fire of `MetalGraphicsEffects`, many bodies (`BodyWorld`) | the same Swift and the same shaders. `Packages/LinuxSupport` ▸ `MetalStandIn` has the few of Metal's names that they use as protocols, and the app says what is behind them: `standInDevice.set { … }`, with `SwiftCUDA`'s `MetalDevice`. Without one: `EffectError`, `ComputeError` |
 
 ## Writing code that stays in both
 
 - A file that imports `Metal`, `AppKit`, `ImageIO`, `CoreText`, `AVFoundation` or `QuartzCore` has to be left out. Keep what is only thinking in another file; that is why
-  `KernelProgram`, `CutSurface`, `HairStore`, `MarkPass` and others are files of their own. Only `MetalGraphicsEffects` and `MetalGraphicsHair` say `#if METAL_STAND_IN import MetalStandIn`
+  `KernelProgram`, `CutSurface`, `HairStore`, `MarkPass` and others are files of their own. Only `MetalGraphicsSimulation`, `MetalGraphicsEffects`, `MetalGraphicsHair` and `MetalGraphicsPhysics` (`BodyWorld`) say `#if METAL_STAND_IN import MetalStandIn`
   instead: what they ask of Metal beyond the names there needs a line in `MetalStandIn` and in `MetalDevice`.
-- A new kernel goes through `KernelProgram` and `KernelMemory` (`MetalGraphicsPhysics`), with numbered buffers. Then it also runs on NVIDIA GPUs.
+- A new kernel is a file in a target's `Shaders`, used through `KernelSet` and `GPUWork` (`MetalGraphicsSimulation`); a small one on its own goes through `KernelProgram` and `KernelMemory` (`MetalGraphicsPhysics`). With
+  numbered buffers it also runs on NVIDIA GPUs.
 - Swift's own `Mutex`, or `NSLock`. `OSAllocatedUnfairLock` is there too.
 - Linux gives other last digits for `sin` and `pow`. A mesh that is cut or joined then has other triangles over the same surface, so compare areas and volumes there,
   not lists of corners.

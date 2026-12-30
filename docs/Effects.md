@@ -194,7 +194,7 @@ try air.step(sources: tick <= 2 ? [burst] : [], fuel: .petrol)          // a kil
 - **Push** throws loose things, by a simple rule and for the look alone: the pressure wave of an explosion is not worked out. The air has no part in it. `EffectGraph.pushes` says when, where,
   how fast and how far, `ScenePush.all(in:)` gives those of a scene, and `MachineBurst.knock` what each thing gets: up to `speed` for a light one right beside it, half for one with 75 kg behind each
   square metre it shows (a wooden crate half a metre wide), and less with the distance, to nothing at `reach`: a quarter of it is left halfway. Things around a vehicle get it from its machine (`MachineWorld.bursts`). For
-  those of a `RigidWorld`, an app gives it with `control(at:reading:)` at the push's tick, so that it meets them where they are by then.
+  those of a `SolidWorld` ([Physics.md](Physics.md)), an app gives it with `control(at:reading:)` at the push's tick, so that it meets them where they are by then.
 
 ## Water
 
@@ -215,7 +215,7 @@ Particles carry the water and its speed, eight for a full cell, and a grid keeps
 - **Solid things** cut the cells, so that water runs along a slope and not down stairs. A wall thinner than a cell lets water through; take smaller cells for a cup.
 - **Volume.** Where more particles gather than fit, they are moved apart by a second search (after Kugelstadt and others 2019, "Implicit Density Projection for
   Volume Conserving Liquids"). It changes where they are and not how fast.
-- **What floats** is a `WaterBody`. Its mass is part of the search for the pressure, so that light things do not shake. The water says what it did to each (`WaterPush`), and something else, a `RigidWorld` for one,
+- **What floats** is a `WaterBody`. Its mass is part of the search for the pressure, so that light things do not shake. The water says what it did to each (`WaterPush`), and something else, a `SolidWorld` for one,
   adds gravity and what they hit. `WaterTrack` and `WaterFloats` take both through a timeline tick by tick.
 - **The same tick is the same water** bit for bit, however one got there: the grid adds the particles up in whole numbers, and they are put in the same order each time. That holds for one kind of GPU; another one rounds in
   another way.
@@ -509,5 +509,5 @@ Of clouds:
 `MetalGraphicsRenderingTests.BurningGPUTests` (char, glow, coals, embers and shimmer against what is right),
 `MetalGraphicsRenderingTests.AirSmokeGPUTests` (slabs, white smoke in even light that cannot be seen, shadows, hiding,
 clicks), `MetalGraphicsRenderingTests.AirFireGPUTests` (glow, light on a wall, viewport against path tracer), `MetalGraphicsRenderingTests.SceneWaterTests` (glass, colour by depth, pools
-in the viewport and in a still) and `MetalGraphicsRenderingTests.WaterBodiesTests` (what floats, as a `RigidWorld` has it),
+in the viewport and in a still) and `MetalGraphicsRenderingTests.WaterBodiesTests` (what floats, in both worlds of solid bodies),
 `MetalGraphicsRenderingTests.SceneRainTests` (drops and spray in the viewport and in a still) and `MetalGraphicsRenderingTests.SceneWetnessTests` (dark, shiny, puddles).

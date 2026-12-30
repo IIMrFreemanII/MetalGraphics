@@ -29,6 +29,16 @@ Smoke, fire and hair are worked out there too, by the same code: `MetalStandIn` 
 New for all: `StudioSettings.quality` says what a path traced picture is for. `SceneGPU` draws the same for both that it has, `reference` and `final`. `KernelProgram` and `KernelMemory` are public: a kernel as Metal text that also runs elsewhere. `OrbitCamera.selectThrough` finds what lies behind a point or a box
 on the processor, `Data.packed(_:)` and `unpacked(_:limit:)` squeeze data, and `SceneImage.png(width:height:grey:bytes:)` makes a PNG of numbers. `SceneBody.root` says which object the assembly of a part is.
 
+### What simulations share
+
+`MetalGraphicsSimulation` is a new module with what the simulations on the GPU share: work in numbered pieces, frames, passes, kernels, and how far places are from solid things. `EffectError` and `SolidField` are now names in `MetalGraphicsEffects` for its `SimulationError` and `SolidField`. Nothing changes for apps.
+
+### Many solid bodies at once
+
+`BodyWorld` works out up to 65,536 solid bodies on the GPU, with joints and bonds: 4,000 crates in a heap take about 1 ms a tick on an M4 Max, 64,000 about 5. It goes in small steps with soft contacts, so tall
+stacks stand and heavy things rest on light ones, and the same scene comes out the same bit for bit. It and `RigidWorld`, which stays as it is, are both a `SolidWorld`, and `WaterFloats` takes either.
+`RenderScene.bodies` (`BodySettings`) says how many small steps a tick has; a scene without it moves as before. A scene that has it is saved with version 20. [docs/Physics.md](docs/Physics.md).
+
 ### Skies by the hour, studios and lamps with a size
 
 A sky can be worked out from a few numbers and is kept in the scene as these: `StudioWorld.make(_:)` with `.studio(StudioSky)`, a list of soft boxes and dark cards in a dim room, or `.day(DaySky)`
