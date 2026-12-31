@@ -43,14 +43,18 @@ struct BodyInput {
   let dims: [R4], tags: [U4], geometry: [R4]
   /// The planes, then for each body where the list of those that it does not touch begins, and then these lists.
   let lists: [UInt32], planes: Int
-  /// Those of a colour lie together, and share no body that moves.
+  /// Joints that are solved one after the other. Those of a colour lie together, and share no body that moves.
   let joints: [R4], colors: [Range<Int>]
+  /// Those that are solved at once.
+  let links: LinkInput?
   /// The side of a cell of the middle size: the usual body fits into one.
   let cell: Float
   /// How many can move, and whether any bounces.
   let loose: Int, bounces: Bool
-  /// Whether the points of a row go along with what they are on. They stay where they were at the start of the tick when all bodies are from before there was a number for rolling.
+  /// Whether the points of a row go along with what they are on. They stay where they were at the start of the tick when all bodies are from before there was a number for rolling, and joints too.
   let goes: Bool
+  /// Whether the ends of capsules go with them too: in all worlds that are not from before there were links.
+  let ends: Bool
   /// Whether any body is met by its triangles, and any by the distances around it.
   let hasMeshes, hasFields: Bool
   var hasExact: Bool { hasMeshes || hasFields }
@@ -59,11 +63,14 @@ struct BodyInput {
   /// What hangs together by ties at tick 0. Nil without ties.
   let wholes: BodyWholes?
 
-  init(_ bodies: [RigidBody], ties: [BodyTie] = [], guests: [BodyGuest] = []) throws {
+  /// `linked` solves all joints that hang together at once.
+  init(_ bodies: [RigidBody], ties: [BodyTie] = [], guests: [BodyGuest] = [], linked: Bool = true) throws {
+    guard linked || !bodies.contains(where: { $0.settings.joints.contains(where: \.needsLinks) }) else { throw ComputeError.invalidBatch }
     // What a joint takes, or a group, no tie holds, and nothing that is part of a guest.
     let ids = Dictionary(bodies.enumerated().map { ($1.id, $0) }) { a, _ in a }, own = Set(guests.flatMap(\.bodies)), jointed = ties.isEmpty && guests.isEmpty ? [] : RigidInput.jointed(bodies, ids)
     guard guests.allSatisfy({ $0.isValid(among: bodies) }), own.count == guests.reduce(0, { $0 + $1.bodies.count }), own.isDisjoint(with: jointed) else { throw ComputeError.invalidBatch }
-    let free = ties.isEmpty ? [] : jointed.union(bodies.indices.filter { bodies[$0].settings.bond.map { $0.tension == nil } == true && bodies[$0].settings.mass > 0 }).union(own)
+    // (What stands holds whatever hangs on it, but not in scenes that were saved before joints were solved at once.)
+    let free = ties.isEmpty ? [] : (linked ? jointed.filter { bodies[$0].settings.mass > 0 } : jointed).union(bodies.indices.filter { bodies[$0].settings.bond.map { $0.tension == nil } == true && bodies[$0].settings.mass > 0 }).union(own)
     let knots = try ties.isEmpty ? [] : TieInput.knots(ties, bodies, free: free)
     let input = try RigidInput(bodies, most: Self.most, shares: true, guests: guests, room: knots.count / 2)
     let n = input.attributes.count, first = bodies.count
@@ -101,17 +108,21 @@ struct BodyInput {
       wholes.rows(n) { dims[$0] = $1 }
       wholes.begin(bodies, n) { state[$0] = $1 }
     }
+    let links = linked && input.jointCount > 0 ? try LinkInput(bodies, input) : nil
+    self.links = links
+    if let links { for m in links.members { dims[4 * n + Int(m.x)].w = -Float(m.y) - 1 } }
     (self.state, self.dims) = (state, dims)
     let exact = bodies.compactMap { if case .exact(let shape) = $0.shape { shape } else { nil } }
     (hasMeshes, hasFields) = (exact.contains { !$0.isLoose }, exact.contains { $0.isLoose })
-    goes = !exact.isEmpty || bodies.contains { $0.settings.rolling != nil }
+    ends = linked
+    goes = linked || !exact.isEmpty || bodies.contains { $0.settings.rolling != nil }
     sizes.sort()
     cell = max(1e-4, 1.02 * 2 * ((sizes.isEmpty ? 0.5 : sizes[sizes.count / 2]) + 0.002))
     loose = sizes.count
     bounces = bodies.contains { $0.settings.restitution > 0 }
 
     let flat = (0..<first).filter { input.attributes[$0].x == 0 }
-    var apart = [Int: Set<UInt32>](), taken = [Int: Set<Int>](), byColor = [[Int]]()
+    var apart = [Int: Set<UInt32>](), taken = [Int: Set<Int>](), byColor = [[Int]](), touching = Set<SIMD2<Int>>()
     for guest in guests {
       for a in guest.bodies {
         for b in guest.passes {
@@ -125,13 +136,18 @@ struct BodyInput {
       if ids.w == 0 {
         apart[a, default: []].insert(UInt32(b))
         apart[b, default: []].insert(UInt32(a))
-      }
+      } else { touching.insert(SIMD2(min(a, b), max(a, b))) }
+      if links != nil { continue }
       let movers = [a, b].filter { input.state[$0].w != 0 }
       var c = 0
       while movers.contains(where: { taken[$0]?.contains(c) ?? false }) { c += 1 }
       for i in movers { taken[i, default: []].insert(c) }
       if c == byColor.count { byColor.append([]) }
       byColor[c].append(k)
+    }
+    for (a, b) in links?.apart ?? [] where !touching.contains(SIMD2(a, b)) {
+      apart[a, default: []].insert(UInt32(b))
+      apart[b, default: []].insert(UInt32(a))
     }
     planes = flat.count
     var lists = flat.map { UInt32($0) }, partners = [UInt32]()

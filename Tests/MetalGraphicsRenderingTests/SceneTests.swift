@@ -122,6 +122,26 @@ final class SceneTests: XCTestCase {
     XCTAssertTrue(door.movesByItself)
     onIt.physics?.joints = [RigidJoint(target: door.id, kind: .ball)]
     XCTAssertNoThrow(try RenderScene(objects: [door, onIt]).validate(), "It is one thing, and others can hang on it.")
+    // Where joints are solved at once, something can hang on whatever goes its own way: it need not even push.
+    func linked(_ objects: SceneObject...) -> RenderScene { var scene = RenderScene(objects: objects); scene.bodies = BodySettings(); return scene }
+    var drifting = door, standing = onIt
+    drifting.physics = nil
+    XCTAssertNoThrow(try linked(drifting, onIt).validate())
+    XCTAssertThrowsError(try RenderScene(objects: [drifting, onIt]).validate())
+    onIt.physics?.joints = [RigidJoint(target: walker.id, kind: .cone)]
+    XCTAssertNoThrow(try linked(walker, onIt).validate())
+    XCTAssertThrowsError(try linked(joined, box).validate(), "It itself hangs on nothing.")
+    // So it can on what is no solid body at all, as on a nail. Hair and smoke hold nothing.
+    let picture = SceneObject(shape: .cube)
+    var smoke = SceneObject(shape: .cube)
+    smoke.effect = .smoke
+    onIt.physics?.joints = [RigidJoint(target: picture.id, kind: .ball)]
+    XCTAssertNoThrow(try linked(picture, onIt).validate())
+    XCTAssertThrowsError(try RenderScene(objects: [picture, onIt]).validate())
+    onIt.physics?.joints = [RigidJoint(target: smoke.id, kind: .ball)]
+    XCTAssertThrowsError(try linked(smoke, onIt).validate())
+    standing.physics?.mass = 0
+    XCTAssertThrowsError(try linked(door, standing).validate(), "One of the two has to be loose.")
     let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json"), kept = RenderScene(objects: [door])
     defer { try? FileManager.default.removeItem(at: file) }
     try kept.save(to: file)

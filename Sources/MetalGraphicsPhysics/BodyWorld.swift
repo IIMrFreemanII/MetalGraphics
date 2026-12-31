@@ -53,8 +53,17 @@ public struct BodySettings: Codable, Equatable, Hashable, Sendable {
   /// Whether things are met as they are shown: the copies that operations put on a thing are bodies when what they are copies of is one, and a mesh whose settings leave its form open is met by its
   /// own. None in scenes saved before that could be: there copies stand as if nothing were there, and such a mesh is its box.
   public var asShown: Bool?
-  public init(steps: Int = 4, asShown: Bool? = true) { (self.steps, self.asShown) = (steps, asShown) }
+  /// Whether all joints that hang together are solved at once, so that a chain bears what it should and its last link does not lag behind. None in scenes saved before that could be: there they are
+  /// solved one after the other, and what is new about them (`RigidJoint.needsLinks`) is refused.
+  public var linked: Bool?
+  public init(steps: Int = 4, asShown: Bool? = true, linked: Bool? = true) { (self.steps, self.asShown, self.linked) = (steps, asShown, linked) }
   public var isValid: Bool { BodyWorld.choices.contains(steps) }
+}
+
+/// A joint among bodies: which of them has it in its settings, and which one of its joints it is.
+public struct BodyJoint: Hashable, Sendable {
+  public let body, index: Int
+  public init(_ body: Int, _ index: Int = 0) { (self.body, self.index) = (body, index) }
 }
 
 /// Where something that moves by itself is at a tick: a thing with keys, a part of a machine, a limb.
@@ -143,6 +152,8 @@ public final class BodyWorld: SolidWorld {
   private var cuts = [Int: [Int]](), tries = [Int: Int]()
   /// What hangs together by ties from the tick after this one on, and how that comes about. The first is what does at the beginning.
   private var hung: [(tick: Int, wholes: BodyWholes, moves: [BodyWholes.Move])]
+  /// The joints that gave way, by their number, with the tick from which each no longer holds.
+  private var torn = [Int: Int]()
   /// The tick that was asked for last.
   private var asked = 0
   /// How often macOS stopped the GPU since the last tick that was done.
@@ -150,14 +161,15 @@ public final class BodyWorld: SolidWorld {
   private var failure: (any Error)?
 
   /// `ties` hold bodies together until they bear too much, but none that a joint or a group has. `driven` are the bodies that move by themselves, those without a mass that `places` tells the ways
-  /// of; at tick 0 they are where they are given here. `guests` are made of bodies too and have a solver of their own. `device` is the GPU of this Mac when there is none.
+  /// of; at tick 0 they are where they are given here. `guests` are made of bodies too and have a solver of their own. `linked` solves all joints that hang together at once (`BodySettings.linked`).
+  /// `device` is the GPU of this Mac when there is none.
   public init(_ bodies: [RigidBody], ties: [BodyTie] = [], gravity: SIMD3<Float> = [0, -9.81, 0], duration: Int = 720, steps: Int = 4, driven: [Int] = [], guests: [BodyGuest] = [],
-              on device: (any MTLDevice)? = nil) throws {
+              linked: Bool = true, on device: (any MTLDevice)? = nil) throws {
     guard (1...Self.longest).contains(duration), Self.choices.contains(steps), length(gravity) < 10000, Set(driven).count == driven.count,
           driven.allSatisfy({ bodies.indices.contains($0) && bodies[$0].settings.mass == 0 && bodies[$0].shape != .plane }) else { throw ComputeError.invalidBatch }
     (self.driven, begins, self.guests) = (driven, driven.map { BodyPlace(bodies[$0].position, bodies[$0].rotation) }, guests)
     guard let device = device ?? MTLCreateSystemDefaultDevice() else { throw ComputeError.unavailable }
-    input = try BodyInput(bodies, ties: ties, guests: guests)
+    input = try BodyInput(bodies, ties: ties, guests: guests, linked: linked)
     hung = input.wholes.map { [(-1, $0, [])] } ?? []
     (count, self.duration, bonds, pushes) = (input.count, duration, input.bonds, input.pushes)
     (self.gravity, owns) = (gravity, [guests.map { _ in .init() }])
@@ -168,7 +180,7 @@ public final class BodyWorld: SolidWorld {
     try load(kept[0])
   }
   /// Whether these bodies can be worked out, without doing so: throws what the initializer would.
-  public static func validate(_ bodies: [RigidBody], ties: [BodyTie] = []) throws { _ = try BodyInput(bodies, ties: ties) }
+  public static func validate(_ bodies: [RigidBody], ties: [BodyTie] = [], linked: Bool = true) throws { _ = try BodyInput(bodies, ties: ties, linked: linked) }
 
   // MARK: What it is asked
 
@@ -200,6 +212,11 @@ public final class BodyWorld: SolidWorld {
     var all = [Int: Int]()
     for (tick, ties) in cuts { for t in ties { all[t] = tick + 1 } }
     return all
+  }
+  /// The joints that gave way (`RigidJoint.snapsAt`), as far as that has been worked out, each with the tick from which it no longer holds.
+  public var parted: [BodyJoint: Int] {
+    guard let links = input.links else { return [:] }
+    return Dictionary(uniqueKeysWithValues: torn.map { (links.owners[$0.key], $0.value) })
   }
   public func prepare() throws { try reach(duration) }
   public func advance(to tick: Int, within seconds: Double) throws -> Int {
@@ -337,6 +354,8 @@ public final class BodyWorld: SolidWorld {
     frees = frees.filter { $0.key < tick }
     (cuts, tries) = (cuts.filter { $0.key < tick }, tries.filter { $0.key < tick })
     hung.removeAll { $0.tick >= tick }
+    // One that gives way does so at the end of a tick.
+    torn = torn.filter { $0.value <= tick + 1 }
     through = min(through, tick)
     for guest in guests { try guest.solver.forget(after: tick) }
     // One that begins another way, as with more speed, does so at the first tick already.
@@ -463,7 +482,8 @@ public final class BodyWorld: SolidWorld {
     try solver.restart()
   }
   private func listen() throws {
-    let (piece, first) = pieces.removeFirst(), result = try solver.wait(for: piece)
+    let (piece, first) = pieces.removeFirst(), result = try solver.wait(for: piece), good = first + (result.numbers.firstIndex { $0.halt != 0 } ?? result.numbers.count)
+    for (joint, tick) in result.torn where tick <= good { torn[joint] = tick + 1 }
     for (k, n) in result.numbers.enumerated() {
       guard n.halt == 0 else {
         try mend(n, result)

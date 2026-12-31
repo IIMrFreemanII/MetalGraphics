@@ -9,13 +9,14 @@ using namespace metal;
 //
 // The numbers that never change (`dims`) are four rows too: its size (radius and half the length, or half the sides) with 1 over its mass; 1 over how hard it is to turn around its own
 // axes, with the farthest it reaches from its middle; where it lies in its owner, with the owner's number; how it is turned in it; and how hard it rolls, with the side of a cell of its grid,
-// how far places on its surface are apart when it is met by those, and 1 more than its number among those that are tied. For an owner the third has how hard a hit it takes in m/s and what
-// the group weighs. What ties hold (Ties.metal) also has there how its owner was turned at tick 0, in the fourth, and what loads on it are counted in, in the third and the first.
+// how far places on its surface are apart when it is met by those, and 1 more than its number among those that are tied, or 1 less than minus the node of one with joints that are solved
+// at once (Links.metal). For an owner the third has how hard a hit it takes in m/s and what the group weighs. What ties hold (Ties.metal) also has there how its owner was turned at tick 0, in the fourth, and what loads on it are counted in, in the third and the first.
 namespace bodies {
 constant uint PLANE=0, BALL=1, CAPSULE=2, BOX=3, HULL=4, GROUP=5;
 constant uint FIELD=6, MESH=7;    // as they are, with holes and hollows: what is loose by how far places are from its surface, what stands or moves by itself by its triangles
 constant float NEAR=0.002f;       // what is this close touches
 constant float SINK=0.0002f;      // how far things that rest lie in each other: so they do not lose touch
+constant float TIPS=0.5f;         // how much faster one end of a rod that falls flat comes down once the other has hit, as a share of how fast that did
 constant float FAR=1e30f;
 constant uint NONE=0xffffffffu;
 constant uint LAST=31;            // the colour of the pairs that found none, which one thread solves
@@ -37,6 +38,7 @@ struct World {
   uint4 exact;    // room for the parts that pairs with holes and hollows are shared out in, and for what these find; which part of the tick this is, each with a look of its own at what touches, of how many
   float4 spring;  // what `soft` is made of when more than four points push the same way (`softened`): how far its spring turns in a small step, twice its damping; and what flat things lose by rocking
   uint4 ties;     // how many bodies are tied, how many ties there are, 256 times the number of this tick with how often it was given before because ties gave way in it, and how many bodies it begins with in another place or with others
+  uint4 links;    // when all joints are solved at once (Links.metal): how many nodes there are, joints, and bodies with joints
 };
 // What is counted in a tick. All but the first begins at 0 every time.
 constant uint HALT=0;             // why nothing goes on: then the bodies and the rows that the tick began with are as they were
@@ -122,13 +124,31 @@ static inline bool isHalted(device atomic_uint* ctl) { return atomic_load_explic
 
 // A body while it is pushed.
 struct Mover { float3 v,w; float m; float3x3 turns; };
-static inline Mover moverOf(uint i,uint n,device const float4* s,device const float4* dims) {
+static inline Mover moverBy(uint i,uint n,device const float4* s,device const float4* light) {
   Mover b;
   b.v=s[2*n+i].xyz; b.w=s[3*n+i].xyz; b.m=s[i].w;
-  if(b.m>0) b.turns=turning(s[n+i],dims[n+i].xyz); else b.turns=float3x3(0.0f);
+  if(b.m>0) b.turns=turning(s[n+i],light[i].xyz); else b.turns=float3x3(0.0f);
   return b;
 }
+static inline Mover moverOf(uint i,uint n,device const float4* s,device const float4* dims) { return moverBy(i,n,s,dims+n); }
 static inline void leave(thread const Mover& b,uint i,uint n,device float4* s) { if(b.m>0) { s[2*n+i].xyz=b.v; s[3*n+i].xyz=b.w; } }
+// A body goes on for a small step; `light` is 1 over how hard it is to turn around its own axes. One that is not even around spins on without a push, but not around the same axis: what stays is how
+// hard it is to stop. By the middle of the step, so that it gets no faster by that. `base` is how fast it would be without what pushes it.
+static inline void drift(uint i,uint n,float h,float3 light,device float4* s,device float4* base) {
+  float4 q=s[n+i];
+  float3 spin=s[3*n+i].xyz;
+  s[i].xyz+=h*s[2*n+i].xyz;
+  float least=min(light.x,min(light.y,light.z)),most=max(light.x,max(light.y,light.z)),fast=h*length(spin);
+  if(most-least<1e-4f*most || fast<1e-5f || fast>0.5f) { s[n+i]=turned(q,h*spin); return; }
+  float3 held=turn(q,turn(back(q),spin)/light);
+  float4 half_=turned(q,0.5f*h*spin);
+  float3 mean=turning(half_,light)*held;
+  float4 p=turned(q,h*mean);
+  float3 then=turning(p,light)*held;
+  s[n+i]=p;
+  s[3*n+i].xyz=then;
+  base[n+i].xyz+=then-spin;
+}
 static inline void push(thread Mover& a,thread Mover& b,float3 ra,float3 rb,float3 f) {
   a.v+=a.m*f; a.w+=a.turns*cross(ra,f);
   b.v-=b.m*f; b.w-=b.turns*cross(rb,f);

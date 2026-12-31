@@ -74,7 +74,7 @@ public final class RigidWorld {
   ) throws {
     let input = try RigidInput(bodies, free: Set(drives.flatMap { [$0.body, $0.partner ?? $0.body] }))
     // What drives and pads do is laid out for six seconds.
-    guard (1...(drives.isEmpty ? Self.longest : 720)).contains(duration), (1...64).contains(iterations),
+    guard !bodies.contains(where: { $0.settings.joints.contains(where: \.needsLinks) }), (1...(drives.isEmpty ? Self.longest : 720)).contains(duration), (1...64).contains(iterations),
       (1...4096).contains(initialCapacity),
       length(gravity) < 10000, input.jointCount <= 16384, input.events.count <= 131072
     else { throw ComputeError.invalidBatch }

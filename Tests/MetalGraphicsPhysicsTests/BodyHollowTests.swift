@@ -95,7 +95,7 @@ final class BodyHollowTests: XCTestCase {
   func testCupsInCups() throws {
     let (foot, rim, high, wall): (Float, Float, Float, Float) = (0.03, 0.045, 0.11, 0.004), form = Form.cup(foot, rim, high, wall)
     let world = try world([Scenes.floor] + (0..<4).map { try form.body([0, 0.05 * Float($0), 0], 0.1) }, duration: 720)
-    XCTAssertLessThan(try deepest(world, stride(from: 1, through: 720, by: 7)), 0.002)
+    XCTAssertLessThan(try deepest(world, 1...720), 0.0025)
     // One sits on the walls of the one below: where the outside of the upper is as wide as the inside of the lower.
     let apart = wall * high / (rim - foot)
     for i in 1...4 {

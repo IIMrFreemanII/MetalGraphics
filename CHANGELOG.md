@@ -53,6 +53,16 @@ box around them; it is true for new settings and missing in scenes of before, wh
 
 **Breaking:** `RigidProxy` has the new case `exact` and `RigidShape` the new case `.exact(ExactShape)`, which a `switch` over them has to name.
 
+### Joints that hold, and ropes
+
+All joints that hang together are solved at once (`BodySettings.linked`, `BodyWorld(…, linked:)`): 100 kg swing on twenty links of 100 g that get 0.05% longer. New are cones, springs, lines that only hold when they are taut, winches, motors for
+cones, `stiffness` and `damping`, and `snapsAt`, the pull in N at which a joint gives way (`BodyWorld.parted`). `RigidSettings.rope` makes a curve with a Sweep along it a rope, a cable or a line, tied to other things or nailed in its place:
+`BodyRope` and `RopeLine` make its bodies, `RopeCurve` and `RopeMesh` a mesh that bends with them, `ObjectRope` shows it. Rods that land askew no longer go into the floor.
+
+`BodySettings.linked` is true for new settings and missing in scenes of before, whose joints go as they did, bit for bit. A scene with a rope or with joints that are solved at once is saved with version 22. [docs/Physics.md](docs/Physics.md).
+
+**Breaking:** `RigidJointKind` has the new cases `cone` and `spring`, which a `switch` over it has to name.
+
 ### Skies by the hour, studios and lamps with a size
 
 A sky can be worked out from a few numbers and is kept in the scene as these: `StudioWorld.make(_:)` with `.studio(StudioSky)`, a list of soft boxes and dark cards in a dim room, or `.day(DaySky)`

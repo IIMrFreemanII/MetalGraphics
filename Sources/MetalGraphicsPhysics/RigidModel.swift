@@ -22,18 +22,34 @@ public enum RigidShape: Equatable, Sendable {
 public enum RigidProxy: String, Codable, Sendable, CaseIterable {
   case automatic, box, sphere, capsule, convex, plane, exact
 }
+/// How two bodies are joined. A ball turns every way, a hinge about its axis, a slider goes along it, a cone is a ball that leans only so far, as a shoulder does, and turns about its axis only so far.
+/// A distance keeps its length, and a spring pulls towards its own. The shaders know them by their order here.
 public enum RigidJointKind: String, Codable, Sendable, CaseIterable {
-  case ball, distance, hinge, fixed, slider
+  case ball, distance, hinge, fixed, slider, cone, spring
 }
 
 public struct RigidJoint: Codable, Equatable, Sendable {
   public var target: UUID
   public var kind: RigidJointKind
   public var anchor, otherAnchor: SIMD3<Float>
-  /// Local to the owner. Limits and motor speed use radians or metres for a slider.
+  /// Local to the owner. Limits and motor speed use radians or metres for a slider. For a distance they are metres too, and only count when it has a motor: how much shorter and longer it may get.
   public var axis: SIMD3<Float>
+  /// `effort` is the most that its motor can do, in N·m or N: 0 has no motor.
   public var lower, upper, speed, effort: Float
   public var collide: Bool
+  // The following only count where joints are solved at once (`BodySettings.linked`), and none is as before.
+  /// How far a cone leans to any side, in radians. None: as far as it goes.
+  public var swing: Float?
+  /// The pull at which it gives way, in N, when that lasts for a tick. None: it holds whatever pulls.
+  public var snapsAt: Float?
+  /// How hard it goes back to how it was joined: N/m for a slider and a spring, N·m a radian for a ball, a cone and a hinge without a motor. And how much that slows it: N·s/m, or N·m·s.
+  public var stiffness, damping: Float?
+  /// How much longer it gets by a pull, in m/N, as a real rope does. None: as little as it can.
+  public var stretch: Float?
+  /// Whether a distance only holds when it is taut, as a line does. Only there when it is so.
+  public var isSlack: Bool?
+  /// How long a distance or a spring is by itself, in metres. None: as long as at the beginning.
+  public var length: Float?
   public init(
     target: UUID, kind: RigidJointKind, anchor: SIMD3<Float> = .zero,
     otherAnchor: SIMD3<Float> = .zero,
@@ -50,6 +66,19 @@ public struct RigidJoint: Codable, Equatable, Sendable {
     self.speed = speed
     self.effort = effort
     self.collide = collide
+  }
+
+  /// Whether only a world that solves joints at once knows all that this one has.
+  public var needsLinks: Bool {
+    kind == .cone || kind == .spring || swing != nil || snapsAt != nil || stiffness != nil || damping != nil || stretch != nil || isSlack != nil || length != nil
+  }
+  var isValid: Bool {
+    let ways = [axis, anchor, otherAnchor].map { length_squared($0).squareRoot() }
+    guard ways[0] > 1e-6, ways.allSatisfy({ $0 < 1e5 }), abs(lower) <= 1e5, abs(upper) <= 1e5, lower <= upper, abs(speed) <= 1e4, (0...1e7).contains(effort) else { return false }
+    guard (0.01...Float.pi).contains(swing ?? 1), (1e-3...1e9).contains(snapsAt ?? 1), (0...1e9).contains(stiffness ?? 0), (0...1e9).contains(damping ?? 0), (0...1).contains(stretch ?? 0),
+          (0...1e5).contains(length ?? 0) else { return false }
+    // A spring without any strength is none, and a line that is reeled in is a distance with a motor.
+    return (kind != .spring || (stiffness ?? 0) > 0) && !(isSlack == true && effort > 0)
   }
 }
 public struct RigidImpulse: Codable, Equatable, Sendable {
@@ -88,6 +117,43 @@ public struct RigidBond: Codable, Hashable, Sendable {
   }
 }
 
+/// What makes a thing a rope, a cable or a line: many short links along its curve, each joined to the next (`BodyRope`). It lies on things, winds around them and pulls at what it is tied to.
+public struct RigidRope: Codable, Equatable, Sendable {
+  /// How an end is held.
+  public struct End: Codable, Equatable, Sendable {
+    /// What it is tied to. None: it is held in its place, as by a nail.
+    public var target: UUID?
+    /// Where on that, in its own space.
+    public var at: SIMD3<Float>?
+    public init(target: UUID? = nil, at: SIMD3<Float>? = nil) {
+      self.target = target
+      self.at = at
+    }
+  }
+  /// Where its curve begins, and where it ends. None: that end is loose. A closed one has no ends.
+  public var first, last: End?
+  /// How long it is, in metres, when it hangs from end to end in the line that its weight gives it. None: it lies along a curve that somebody drew, and is as long as that.
+  public var length: Float?
+  /// What a metre of it weighs, in kg. None: as much as rope of its thickness does (`BodyRope.weight`).
+  public var weight: Float?
+  /// What it takes to bend it, in N·m²: so many N·m bend it to a radius of a metre. None: as little as a soft one of its thickness (`BodyRope.stiffness`). It goes back to how it lay at the
+  /// beginning.
+  public var stiffness: Float?
+  /// The pull at which it tears, in N, and that at which its ends come off. None: it bears whatever pulls.
+  public var snapsAt: Float?
+  /// How many links it has. None: as many as its thickness asks for (`BodyRope.count`).
+  public var links: Int?
+  public init(first: End? = End(), last: End? = End(), length: Float? = nil) {
+    self.first = first
+    self.last = last
+    self.length = length
+  }
+  var isValid: Bool {
+    (0.001...1e5).contains(length ?? 1) && (1e-6...1e5).contains(weight ?? 1) && (0...1e7).contains(stiffness ?? 0) && (1e-3...1e9).contains(snapsAt ?? 1) && (4...4096).contains(links ?? 4)
+      && [first, last].allSatisfy { ($0?.at).map { length_squared($0) < 1e10 } ?? true }
+  }
+}
+
 public struct RigidSettings: Codable, Equatable, Sendable {
   public var proxy: RigidProxy = .automatic
   public var mass: Float
@@ -102,18 +168,17 @@ public struct RigidSettings: Codable, Equatable, Sendable {
   public var bond: RigidBond?
   /// Whether each piece of its mesh is a body by itself, as every brick of an array is, and `mass` that of all of them together. Only there when it is so: whoever makes the bodies does it.
   public var pieces: Bool?
+  /// Makes it a rope along its curve. Then `mass` says only that it is loose: what it weighs goes by its length. Whoever makes the bodies does it, by `BodyRope`.
+  public var rope: RigidRope?
   public init(mass: Float = 1) { (self.mass, rolling) = (mass, mass > 0 ? 0.01 : 0) }
 
   public func validate() throws {
     guard mass == 0 || (0.001...1e6).contains(mass), (0...4).contains(friction),
       (0...1).contains(restitution), (0...1).contains(rolling ?? 0),
       bond.map({ mass > 0 && $0.isValid }) ?? true,
+      rope.map({ mass > 0 && $0.isValid && bond == nil && pieces == nil && joints.isEmpty }) ?? true,
       length(velocity) <= 10000, length(angular) <= 1000, proxy != .plane || mass == 0,
-      joints.allSatisfy({
-        length($0.axis) > 1e-6 && length($0.axis) < 1e5 && length($0.anchor) < 1e5
-          && length($0.otherAnchor) < 1e5 && abs($0.lower) <= 1e5 && abs($0.upper) <= 1e5
-          && $0.lower <= $0.upper && abs($0.speed) <= 1e4 && (0...1e7).contains($0.effort)
-      }),
+      joints.allSatisfy(\.isValid),
       impulses.allSatisfy({
         // The bodies here run six seconds; what a vehicle has around it runs as long as the shot.
         (0..<72_000).contains($0.tick) && length($0.impulse) < 1e6 && length($0.lever) < 1e5

@@ -96,6 +96,11 @@ final class VehicleGuestTests: XCTestCase {
     XCTAssertFalse(SceneSurroundings.goesAmong(bodies, [free, brick]))
     let hung = thing("hung", [2, 1, 0]) { $0.joints = [RigidJoint(target: free.id, kind: .ball)] }, hollow = thing("hollow", [2, 1, 0]) { $0.proxy = .exact }, many = thing("many", [2, 1, 0]) { $0.pieces = true }
     for more in [hung, hollow, many] { XCTAssertTrue(SceneSurroundings.goesAmong(bodies, [car, free, more]), more.name) }
+    // Its own solver knows no ropes, and would let go of what is tied to one.
+    let rope = thing("rope", [2, 1, 0]) { $0.rope = RigidRope(first: .init(target: free.id, at: .zero)) }
+    XCTAssertTrue(SceneSurroundings.goesAmong(bodies, [car, rope]))
+    XCTAssertEqual(SceneSurroundings.loose(in: [car, free, rope]), [])
+    XCTAssertEqual(SceneSurroundings.loose(in: [car, free, thing("other", [2, 1, 0]) { $0.rope = RigidRope() }]), [free.id])
     // Stones that are strewn fall when the stone does, whatever they lie on.
     let stone = thing("stone", [3, 1, 0]), post = thing("post", [4, 0, 0]) { $0.mass = 0 }
     var places = CopyPlaces(), hill = SceneObject(shape: .cube, name: "hill")

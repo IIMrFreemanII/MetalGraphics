@@ -397,24 +397,9 @@ kernel void bodyPull(WORLD,STATE,DIMS,PASS,CTL,device float4* base [[buffer(8)]]
   s[2*n+i].xyz=v+more;
   s[3*n+i].xyz=spin+turns;
 }
-// A body that is not even around spins on without a push, but not around the same axis: what stays is how hard it is to stop. By the middle of the step, so that it gets no faster by that.
 kernel void bodyDrift(WORLD,STATE,DIMS,CTL,device float4* base [[buffer(8)]],ID) {
-  uint n=w.count.x,i=id;
-  if(s[i].w<=0 || isHalted(ctl)) return;
-  float h=w.pull.w;
-  float4 q=s[n+i];
-  float3 spin=s[3*n+i].xyz,gives=dims[n+i].xyz;
-  s[i].xyz+=h*s[2*n+i].xyz;
-  float least=min(gives.x,min(gives.y,gives.z)),most=max(gives.x,max(gives.y,gives.z)),fast=h*length(spin);
-  if(most-least<1e-4f*most || fast<1e-5f || fast>0.5f) { s[n+i]=turned(q,h*spin); return; }
-  float3 held=turn(q,turn(back(q),spin)/gives);
-  float4 half_=turned(q,0.5f*h*spin);
-  float3 mean=turning(half_,gives)*held;
-  float4 p=turned(q,h*mean);
-  float3 then=turning(p,gives)*held;
-  s[n+i]=p;
-  s[3*n+i].xyz=then;
-  base[n+i].xyz+=then-spin;
+  if(s[id].w<=0 || isHalted(ctl)) return;
+  drift(id,w.count.x,w.pull.w,dims[w.count.x+id].xyz,s,base);
 }
 
 // Where the points of a row go along: all scenes but old ones. How that goes is seen once, as it begins: while the points of what comes down take turns its spin swings to and fro, and a push that

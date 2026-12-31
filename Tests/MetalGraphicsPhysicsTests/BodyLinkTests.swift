@@ -148,11 +148,11 @@ final class BodyLinkTests: XCTestCase {
   /// A pendulum swings as the formula says, and as high after five swings as at first.
   func testAPendulum() throws {
     let anchor = Scenes.body(.sphere(0.01), .zero, 0)
-    for kind in [RigidJointKind.distance, .ball, .hinge] {
+    for (kind, linked) in [(RigidJointKind.distance, true), (.ball, true), (.hinge, true), (.distance, false), (.ball, false), (.hinge, false)] {
       let bob = Scenes.body(.sphere(0.05), [1, 0, 0]) {
         $0.joints = [kind == .distance ? RigidJoint(target: anchor.id, kind: kind) : RigidJoint(target: anchor.id, kind: kind, anchor: [-1, 0, 0])]
       }
-      let world = try world([anchor, bob], duration: 2000)
+      let world = try world([anchor, bob], duration: 2000, linked: linked)
       // On a rod it turns with it, which makes the swing a little longer.
       let more: Double = kind == .distance ? 0 : 0.4 * 0.05 * 0.05
       var angle = Double.pi / 2, speed = 0.0, peaks = [Float](), last = try world.body(1, at: 0).position.y, rising = false
@@ -174,42 +174,48 @@ final class BodyLinkTests: XCTestCase {
     }
   }
   func testLimitsAndMotors() throws {
-    let anchor = Scenes.body(.sphere(0.1), .zero, 0)
-    func joined(_ joint: RigidJoint, _ at: V = .zero, gravity: V = .zero) throws -> BodyWorld { try world([anchor, Scenes.body(.box(half: [0.2, 0.2, 0.2]), at) { $0.joints = [joint] }], gravity: gravity) }
-    let turns = try joined(RigidJoint(target: anchor.id, kind: .hinge, speed: 1, effort: 100)).body(1, at: 60)
-    XCTAssertEqual(turns.rotation.angle, 0.5, accuracy: 0.005)
-    let slides = try joined(RigidJoint(target: anchor.id, kind: .slider, speed: 1, effort: 100)).body(1, at: 60)
-    XCTAssertEqual(slides.position.z, 0.5, accuracy: 0.005)
-    // A hinge goes as far down as it may, and stays there. So does a drawer.
-    let down = try joined(RigidJoint(target: anchor.id, kind: .hinge, anchor: [-1, 0, 0], lower: -0.3, upper: 0.3), [1, 0, 0], gravity: [0, -9.81, 0]).evaluate(at: 480)
-    XCTAssertEqual(down.bodies[1].position.y, -sin(Float(0.3)), accuracy: 0.01)
-    XCTAssertLessThan(down.jointError, 0.01)
-    let drawer = try joined(RigidJoint(target: anchor.id, kind: .slider, axis: [0, 1, 0], lower: -0.4, upper: 0.2), gravity: [0, -9.81, 0]).evaluate(at: 480)
-    XCTAssertEqual(drawer.bodies[1].position.y, -0.4, accuracy: 0.005)
-    XCTAssertLessThan(distance(drawer.bodies[1].position * [1, 0, 1], .zero), 0.002)
-    // A motor that is too weak holds nothing: 1 kg at 1 m takes 9.81 N·m.
-    for (effort, holds) in [(Float(5), false), (15, true)] {
-      let world = try joined(RigidJoint(target: anchor.id, kind: .hinge, anchor: [-1, 0, 0], lower: -3, upper: 3, speed: 0, effort: effort), [1, 0, 0], gravity: [0, -9.81, 0])
-      let y = try world.body(1, at: 120).position.y
-      if holds { XCTAssertEqual(y, 0, accuracy: 0.02) } else { XCTAssertLessThan(y, -0.5) }
+    for linked in [true, false] {
+      let anchor = Scenes.body(.sphere(0.1), .zero, 0)
+      func joined(_ joint: RigidJoint, _ at: V = .zero, gravity: V = .zero) throws -> BodyWorld { try world([anchor, Scenes.body(.box(half: [0.2, 0.2, 0.2]), at) { $0.joints = [joint] }], gravity: gravity, linked: linked) }
+      let turns = try joined(RigidJoint(target: anchor.id, kind: .hinge, speed: 1, effort: 100)).body(1, at: 60)
+      XCTAssertEqual(turns.rotation.angle, 0.5, accuracy: 0.005)
+      let slides = try joined(RigidJoint(target: anchor.id, kind: .slider, speed: 1, effort: 100)).body(1, at: 60)
+      XCTAssertEqual(slides.position.z, 0.5, accuracy: 0.005)
+      // A hinge goes as far down as it may, and stays there. So does a drawer.
+      let down = try joined(RigidJoint(target: anchor.id, kind: .hinge, anchor: [-1, 0, 0], lower: -0.3, upper: 0.3), [1, 0, 0], gravity: [0, -9.81, 0]).evaluate(at: 480)
+      XCTAssertEqual(down.bodies[1].position.y, -sin(Float(0.3)), accuracy: 0.01)
+      XCTAssertLessThan(down.jointError, 0.01)
+      let drawer = try joined(RigidJoint(target: anchor.id, kind: .slider, axis: [0, 1, 0], lower: -0.4, upper: 0.2), gravity: [0, -9.81, 0]).evaluate(at: 480)
+      XCTAssertEqual(drawer.bodies[1].position.y, -0.4, accuracy: 0.005)
+      XCTAssertLessThan(distance(drawer.bodies[1].position * [1, 0, 1], .zero), 0.002)
+      // A motor that is too weak holds nothing: 1 kg at 1 m takes 9.81 N·m.
+      for (effort, holds) in [(Float(5), false), (15, true)] {
+        let world = try joined(RigidJoint(target: anchor.id, kind: .hinge, anchor: [-1, 0, 0], lower: -3, upper: 3, speed: 0, effort: effort), [1, 0, 0], gravity: [0, -9.81, 0])
+        let y = try world.body(1, at: 120).position.y
+        if holds { XCTAssertEqual(y, 0, accuracy: 0.02) } else { XCTAssertLessThan(y, -0.5) }
+      }
     }
   }
   /// What is fixed to something else stays as it is.
   func testFixed() throws {
-    let post = Scenes.body(cube, .zero, 0), arm = Scenes.body(.box(half: [0.5, 0.05, 0.05]), [0.6, 0, 0], 5, turned: simd_quatf(angle: 0.3, axis: [1, 0, 0])) {
-      $0.joints = [RigidJoint(target: post.id, kind: .fixed, anchor: [-0.5, 0, 0], otherAnchor: [0.1, 0, 0])]
+    for linked in [true, false] {
+      let post = Scenes.body(cube, .zero, 0), arm = Scenes.body(.box(half: [0.5, 0.05, 0.05]), [0.6, 0, 0], 5, turned: simd_quatf(angle: 0.3, axis: [1, 0, 0])) {
+        $0.joints = [RigidJoint(target: post.id, kind: .fixed, anchor: [-0.5, 0, 0], otherAnchor: [0.1, 0, 0])]
+      }
+      let end = try world([post, arm], linked: linked).evaluate(at: 600)
+      XCTAssertLessThan(distance(end.bodies[1].position, [0.6, 0, 0]), 0.005)
+      XCTAssertLessThan((end.bodies[1].rotation * arm.rotation.inverse).angle, 0.01)
+      XCTAssertLessThan(length(end.bodies[1].velocity), 0.01)
     }
-    let end = try world([post, arm]).evaluate(at: 600)
-    XCTAssertLessThan(distance(end.bodies[1].position, [0.6, 0, 0]), 0.005)
-    XCTAssertLessThan((end.bodies[1].rotation * arm.rotation.inverse).angle, 0.01)
-    XCTAssertLessThan(length(end.bodies[1].velocity), 0.01)
   }
   /// Two that are joined touch only when they are told to.
   func testJoinedDoNotTouch() throws {
-    for collide in [false, true] {
-      let one = Scenes.body(cube, .zero, 0), other = Scenes.body(cube, [0.15, 0, 0]) { $0.joints = [RigidJoint(target: one.id, kind: .ball, anchor: [-0.05, 0, 0], otherAnchor: [0.1, 0, 0], collide: collide)] }
-      let pairs = try world([one, other], gravity: .zero).evaluate(at: 1).pairs
-      XCTAssertEqual(pairs, collide ? 1 : 0)
+    for linked in [true, false] {
+      for collide in [false, true] {
+        let one = Scenes.body(cube, .zero, 0), other = Scenes.body(cube, [0.15, 0, 0]) { $0.joints = [RigidJoint(target: one.id, kind: .ball, anchor: [-0.05, 0, 0], otherAnchor: [0.1, 0, 0], collide: collide)] }
+        let pairs = try world([one, other], gravity: .zero, linked: linked).evaluate(at: 1).pairs
+        XCTAssertEqual(pairs, collide ? 1 : 0)
+      }
     }
   }
 }

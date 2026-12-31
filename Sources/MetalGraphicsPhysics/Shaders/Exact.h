@@ -32,6 +32,7 @@ struct Meeting {
   float3 armA,armB;     // from what moves each to the middle of the first, along the axes of the world
   float reachA,reachB,reach;   // how far they reach from their middles, and the smaller one of both
   float swing,far,dt;          // how far the turning takes any place where they can meet, and how far any goes at all
+  float tips;                  // for rods in scenes since there are ropes: how much farther than it goes one end may come once the other has hit
 };
 // The first is the one with the simpler form, and planes come last.
 static inline uint rankOfKind(uint kind) { return kind==PLANE ? 9u : kind; }
@@ -62,6 +63,12 @@ static Meeting meetingOf(uint i,uint j,uint ki,uint kj,constant World& w,device 
   m.middle=turn(to,s[j].xyz-s[i].xyz);
   m.q=times(to,s[n+j]);
   m.far=length(isSmall ? m.goes+cross(m.spin,m.middle) : m.goes)+m.swing;
+  m.tips=0;
+  if(w.grid.w>1 && ki==CAPSULE) {
+    m.tips=TIPS*(length(m.goes)+m.swing);
+    m.swing+=m.tips;
+    m.far+=m.tips;
+  }
   return m;
 }
 // Their forms. The places and the grid of what is loose lie in the axes of the thing, not in those around which it turns evenly: so do then those of the meeting.
@@ -141,7 +148,7 @@ static void put(thread Touches& all,thread const Meeting& m,float3 n,float4 x,fl
 }
 // Only what touches, or will within this tick.
 static void note(thread Touches& all,thread const Meeting& m,float3 n,float3 at,float gap,float same,bool vague) {
-  if(gap>NEAR+max(0.0f,-dot(n,m.goes+cross(m.spin,at)))) return;
+  if(gap>NEAR+max(0.0f,-dot(n,m.goes+cross(m.spin,at)))) { if(m.tips==0 || gap>NEAR+m.swing-dot(n,m.goes)) return; }
   put(all,m,n,float4(at,gap),same,vague);
 }
 // Whether a point that is not certain says no more than those that are: when it lies in the plane of one of those ways, among its points or beside them.
