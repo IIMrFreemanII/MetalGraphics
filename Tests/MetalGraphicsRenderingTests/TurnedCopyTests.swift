@@ -8,7 +8,7 @@ import simd
 @_spi(MeshletTesting) @testable import MetalGraphicsRendering
 
 /// Copies that each have a turn and a size look, shade and are met by rays as the same objects one by one.
-final class TurnedCopyTests: XCTestCase {
+final class TurnedCopyTests: ScenePixelsTestCase {
   /// Four corners, no two alike, so that every turn shows.
   private func stone(_ copies: PointCloud? = nil) throws -> SceneMesh {
     let p: [SIMD3<Float>] = [[-0.3, -0.2, -0.3], [0.5, -0.2, -0.1], [-0.1, -0.2, 0.5], [0, 0.5, 0]]
@@ -29,44 +29,6 @@ final class TurnedCopyTests: XCTestCase {
       places.add(t.position, simd_quatf(axes), size: t.scale.x)
     }
     return places
-  }
-
-  private func gpu() throws -> SceneGPU {
-    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
-    try XCTSkipUnless(device.supportsFamily(.metal4) && device.supportsRaytracingFromRender)
-    return try SceneGPU(device: device)
-  }
-
-  private func pixels(_ gpu: SceneGPU, _ scene: RenderScene, _ mode: StudioMode, _ shading: SceneShading, selected: UUID? = nil) throws -> [UInt8] {
-    var options = SceneDrawOptions(shading: shading, grid: false)
-    options.studio.mode = mode
-    options.studio.samples = 4
-    if selected != nil { options.selection = SceneSelectionStyle(primary: [1, 0.5, 0, 1], others: [1, 1, 0, 1], hover: [1, 1, 1, 1]) }
-    let size = SIMD2(200, 150)
-    let camera = OrbitCamera(target: .zero, distance: 4, yaw: 0.4, pitch: 0.3)
-    var frame: ViewportFrame!
-    for _ in 0..<(mode == .pathTraced ? 4 : 1) {
-      frame = try gpu.render(scene: scene, camera: camera, selected: selected, options: options, pixelSize: size)
-      XCTAssertTrue(try XCTUnwrap(frame.readyEvent).wait(untilSignaledValue: frame.readyValue, timeoutMS: 10000))
-    }
-    return try picture(frame.texture)
-  }
-
-  private func picture(_ texture: any MTLTexture) throws -> [UInt8] {
-    let device = texture.device, size = SIMD2(texture.width, texture.height)
-    let bytes = try XCTUnwrap(device.makeBuffer(length: size.x * size.y * 4, options: .storageModeShared))
-    let command = try XCTUnwrap(device.makeCommandQueue()?.makeCommandBuffer()), copy = try XCTUnwrap(command.makeBlitCommandEncoder())
-    copy.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: size.x, height: size.y, depth: 1),
-              to: bytes, destinationOffset: 0, destinationBytesPerRow: size.x * 4, destinationBytesPerImage: bytes.length)
-    copy.endEncoding()
-    command.commit()
-    command.waitUntilCompleted()
-    return Array(UnsafeBufferPointer(start: bytes.contents().assumingMemoryBound(to: UInt8.self), count: bytes.length))
-  }
-
-  /// How many pixels differ by more than rounding does.
-  private func different(_ a: [UInt8], _ b: [UInt8]) -> Int {
-    stride(from: 0, to: a.count, by: 4).count { i in (0..<3).contains { abs(Int(a[i + $0]) - Int(b[i + $0])) > 6 } }
   }
 
   private func scenes(_ material: SceneMaterial = SceneMaterial(baseColor: [0.7, 0.4, 0.2]), under owner: SceneTransform? = nil) throws -> (copies: RenderScene, single: RenderScene) {
@@ -111,18 +73,6 @@ final class TurnedCopyTests: XCTestCase {
       XCTAssertGreaterThan(drawn.depth.count { $0 < 1 }, 5000)
       XCTAssertGreaterThan(drawn.depth.count { $0 == 1 }, 1000)
     }
-  }
-
-  private func depths(_ texture: any MTLTexture) throws -> [Float] {
-    let device = texture.device, count = texture.width * texture.height
-    let bytes = try XCTUnwrap(device.makeBuffer(length: count * 4, options: .storageModeShared))
-    let command = try XCTUnwrap(device.makeCommandQueue()?.makeCommandBuffer()), copy = try XCTUnwrap(command.makeBlitCommandEncoder())
-    copy.copy(from: texture, sourceSlice: 0, sourceLevel: 0, sourceOrigin: MTLOrigin(), sourceSize: MTLSize(width: texture.width, height: texture.height, depth: 1),
-              to: bytes, destinationOffset: 0, destinationBytesPerRow: texture.width * 4, destinationBytesPerImage: bytes.length)
-    copy.endEncoding()
-    command.commit()
-    command.waitUntilCompleted()
-    return Array(UnsafeBufferPointer(start: bytes.contents().assumingMemoryBound(to: Float.self), count: count))
   }
 
   func testPatternsAndBumpsLieOnEachCopy() throws {
@@ -227,6 +177,94 @@ final class TurnedCopyTests: XCTestCase {
     let marked = different(try pixels(gpu, scene, .classic, .lit, selected: slab), try pixels(gpu, scene, .classic, .lit))
     let alone = different(try pixels(gpu, single, .classic, .lit, selected: slab), try pixels(gpu, single, .classic, .lit))
     XCTAssertGreaterThan(marked, alone + 50)
+  }
+
+  /// Where stones from `places` are after a while, each on a way of its own.
+  private func fallen(_ places: CopyPlaces, _ t: Float) -> CopyPlaces {
+    var out = CopyPlaces()
+    for i in 0..<places.count {
+      let way = simd_quatf(angle: Float(i % 7) * t, axis: normalize([Float(i % 3) - 1, 1, 0.3]))
+      out.add(places.positions[i] + [0, t * Float(1 + i % 4), t * Float(i % 5 - 2) * 0.4], way * places.turn(i), size: places.size(i), name: places.names.isEmpty ? nil : places.name(i))
+    }
+    return out
+  }
+
+  /// What moves copies does not make anything of them anew, and shows, picks and marks them where they are by then.
+  func testCopiesThatFallAreWhereTheyFell() throws {
+    let gpu = try gpu(), other = try self.gpu()
+    var scene = try scattered(["number": .number(40)])
+    // Beside places without a turn, one after the other and in a grid that the GPU works out.
+    var row = SceneObject(shape: .mesh, transform: .init(position: [0, 1.1, 0], scale: .init(repeating: 0.3)))
+    row.mesh = try stone(.points([[-2, 0, 0], [2, 0, 0]]))
+    var grid = SceneObject(shape: .mesh, transform: .init(position: [0, -0.9, 0], scale: .init(repeating: 0.3)))
+    grid.mesh = try stone(.grid(columns: 5, rows: 3, spacing: 1.5))
+    scene.objects += [row, grid]
+    let slab = scene.objects[0].id, set = try XCTUnwrap(scene.objects[0].copies.first)
+    let ways: [Float] = [0.1, 0.25]
+    let falling = ways.map { t in
+      var now = scene
+      now.objects[0].copies = [set.moved(to: fallen(set.places, t))]
+      return now
+    }
+    let made = ways.map { t in
+      var there = scene
+      there.objects[0].copies = [ObjectCopies(of: set.of, places: fallen(set.places, t))]
+      return there
+    }
+    for (mode, shading, crowd) in [(StudioMode.classic, SceneShading.lit, 20_000), (.realtime, .lit, 20_000), (.realtime, .lit, 0), (.pathTraced, .lit, 20_000), (.classic, .normals, 20_000)] {
+      (gpu.crowd, other.crowd) = (crowd, crowd)
+      let first = try pixels(gpu, scene, mode, shading, selected: slab), builds = gpu.geometryBuilds
+      // Often enough that every one of the frames that are on their way has had its turn.
+      for round in 0..<3 {
+        for k in ways.indices {
+          let now = try pixels(gpu, falling[k], mode, shading, selected: slab)
+          if round < 2 { continue }
+          let there = try pixels(other, made[k], mode, shading, selected: slab)
+          XCTAssertLessThan(different(now, there), 12, "\(mode) \(shading) \(crowd)")
+          XCTAssertGreaterThan(different(now, first), 400, "\(mode) \(shading) \(crowd)")
+        }
+      }
+      XCTAssertEqual(try pixels(gpu, scene, mode, shading, selected: slab), first, "\(mode) \(shading) \(crowd)")
+      XCTAssertEqual(gpu.geometryBuilds, builds)
+    }
+    let camera = OrbitCamera(target: .zero, distance: 4, yaw: 0.4, pitch: 0.3), size = SIMD2<Float>(200, 150)
+    for y in stride(from: Float(5), to: 150, by: 6) {
+      for x in stride(from: Float(5), to: 200, by: 6) {
+        let a = camera.hit(at: [x, y], viewportSize: size, scene: falling[1]), b = camera.hit(at: [x, y], viewportSize: size, scene: made[1])
+        XCTAssertEqual(a?.id, b?.id)
+        if let a, let b { XCTAssertLessThan(distance(a.point, b.point), 1e-3) }
+      }
+    }
+    // Those that rose the highest are met by themselves, after a frame that showed them there and after one that did not.
+    _ = try pixels(gpu, falling[1], .realtime)
+    for scene in [falling[1], falling[0]] {
+      let top = SIMD2<Float>(70, 5), through = try gpu.selectThrough(scene: scene, camera: camera, viewportSize: size, from: top, to: [130, 40])
+      let there = try other.selectThrough(scene: scene == falling[1] ? made[1] : made[0], camera: camera, viewportSize: size, from: top, to: [130, 40])
+      XCTAssertEqual(through, there)
+    }
+  }
+
+  /// A renderer that sees them for the first time while they fall has them at rest afterwards, too.
+  func testCopiesSeenFirstWhileTheyFall() throws {
+    let gpu = try gpu(), scene = try scattered(["number": .number(40)]), set = try XCTUnwrap(scene.objects[0].copies.first)
+    var now = scene
+    now.objects[0].copies = [set.moved(to: fallen(set.places, 0.25))]
+    _ = try pixels(gpu, now, .realtime)
+    let builds = gpu.geometryBuilds, still = try pixels(gpu, scene, .realtime)
+    XCTAssertEqual(gpu.geometryBuilds, builds)
+    XCTAssertLessThan(different(still, try pixels(try self.gpu(), scene, .realtime)), 12)
+  }
+
+  /// Only what is drawn knows that something fell.
+  func testAFileHasCopiesWhereTheyWerePut() throws {
+    let scene = try scattered(), set = try XCTUnwrap(scene.objects[0].copies.first)
+    let moved = set.moved(to: fallen(set.places, 0.25))
+    XCTAssertNotEqual(moved, set)
+    XCTAssertEqual(moved.atRest, set)
+    XCTAssertEqual(moved.moved(to: set.places), set)
+    XCTAssertEqual(moved.moved(to: fallen(set.places, 0.1)).atRest, set)
+    XCTAssertEqual(try JSONDecoder().decode(ObjectCopies.self, from: JSONEncoder().encode(moved)).places, set.places)
+    XCTAssertEqual(moved.moved(to: moved.places), moved)
   }
 
   func testScatterFollowsAndIsKeptAndBaked() throws {
@@ -370,7 +408,7 @@ final class TurnedCopyTests: XCTestCase {
       let a = dot(d, d), b = dot(o, d), root = b * b - a * (dot(o, o) - 0.01)
       return root < 0 || (-b - root.squareRoot()) / a < 0 ? nil : (-b - root.squareRoot()) / a
     }
-    let rays = CopyRays(places, .init(repeating: -0.1), .init(repeating: 0.1))
+    let rays = CopyRays(places, .init(repeating: -0.1), .init(repeating: 0.1)), low = SIMD3<Float>(repeating: -0.1)
     var met = 0
     for _ in 0..<300 {
       let o = SIMD3<Float>(.random(in: -20...20, using: &random), 10, .random(in: -20...20, using: &random))
@@ -381,6 +419,7 @@ final class TurnedCopyTests: XCTestCase {
       }.min()
       let found = rays.hit(o, d, ball)
       XCTAssertEqual(found == nil, each == nil)
+      XCTAssertEqual(places.hit(o, d, low, -low, ball), found)
       if let found, let each { XCTAssertEqual(found, each, accuracy: 1e-3); met += 1 }
     }
     XCTAssertGreaterThan(met, 5)

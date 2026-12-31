@@ -9,6 +9,8 @@ public enum RigidShape: Equatable, Sendable {
   case capsule(radius: Float, halfLength: Float)
   case plane
   case convex([SIMD3<Float>])
+  /// As it is, with holes and hollows. Only a `BodyWorld` knows it.
+  case exact(ExactShape)
 
   /// Whether points can be a body: 4 to 32 of them, and not all in a plane. Other shapes always can.
   public var isSolid: Bool {
@@ -18,7 +20,7 @@ public enum RigidShape: Equatable, Sendable {
 }
 
 public enum RigidProxy: String, Codable, Sendable, CaseIterable {
-  case automatic, box, sphere, capsule, convex, plane
+  case automatic, box, sphere, capsule, convex, plane, exact
 }
 public enum RigidJointKind: String, Codable, Sendable, CaseIterable {
   case ball, distance, hinge, fixed, slider
@@ -64,11 +66,25 @@ public struct RigidImpulse: Codable, Equatable, Sendable {
 /// and each keeps its own shape for contacts.
 public struct RigidBond: Codable, Hashable, Sendable {
   public var group: UUID
-  /// How hard a hit has to be to break it: the change of speed in m/s that it would give the whole. Lying still is 0.08.
+  /// How hard a hit has to be to break it: the change of speed in m/s that it would give the whole. Lying still is 0.08. It does not count with a `tension`.
   public var strength: Float
-  public init(group: UUID, strength: Float = 1) {
+  /// How much the material between two of them bears, in MPa. With it each holds to each by itself, by the face that they share, and gives way by itself: whoever makes the bodies finds these
+  /// faces, for a `BodyWorld` is told of them as `BodyTie`s. Without it the group holds as one, and comes apart as one.
+  public var tension: Float?
+  /// Whether they do not hold to what stands beside them, as a wall does to its foundation. Only there when it is so, and only counts with a `tension`.
+  public var isFree: Bool?
+  /// How far apart two faces may be, in metres, and still hold each other: mortar has a width. None: whoever finds them decides. It only counts with a `tension`.
+  public var gap: Float?
+  public init(group: UUID, strength: Float = 1, tension: Float? = nil) {
     self.group = group
     self.strength = strength
+    self.tension = tension
+  }
+
+  /// The least and the most that a material may bear, in MPa.
+  public static let tensions: ClosedRange<Float> = 0.001...100_000
+  var isValid: Bool {
+    (0...10_000).contains(strength) && Self.tensions.contains(tension ?? 1) && (0...1).contains(gap ?? 0)
   }
 }
 
@@ -76,17 +92,22 @@ public struct RigidSettings: Codable, Equatable, Sendable {
   public var proxy: RigidProxy = .automatic
   public var mass: Float
   public var friction: Float = 0.6, restitution: Float = 0
+  /// How hard it is to keep a round thing rolling, as a share of what presses it down: 0.001 for a ball of steel, 0.01 for one of wood, 0.05 for a floor with a carpet. Of two that touch the
+  /// larger counts, so a floor begins with 0. None in scenes saved before there was such a number: they stay as they were.
+  public var rolling: Float?
   public var velocity = SIMD3<Float>.zero, angular = SIMD3<Float>.zero
   public var group: UInt32 = 1, mask: UInt32 = UInt32.max
   public var joints = [RigidJoint]()
   public var impulses = [RigidImpulse]()
   public var bond: RigidBond?
-  public init(mass: Float = 1) { self.mass = mass }
+  /// Whether each piece of its mesh is a body by itself, as every brick of an array is, and `mass` that of all of them together. Only there when it is so: whoever makes the bodies does it.
+  public var pieces: Bool?
+  public init(mass: Float = 1) { (self.mass, rolling) = (mass, mass > 0 ? 0.01 : 0) }
 
   public func validate() throws {
     guard mass == 0 || (0.001...1e6).contains(mass), (0...4).contains(friction),
-      (0...1).contains(restitution),
-      bond.map({ mass > 0 && (0...10_000).contains($0.strength) }) ?? true,
+      (0...1).contains(restitution), (0...1).contains(rolling ?? 0),
+      bond.map({ mass > 0 && $0.isValid }) ?? true,
       length(velocity) <= 10000, length(angular) <= 1000, proxy != .plane || mass == 0,
       joints.allSatisfy({
         length($0.axis) > 1e-6 && length($0.axis) < 1e5 && length($0.anchor) < 1e5
@@ -176,17 +197,18 @@ struct RigidInput {
   /// The groups that are held together, in the order of the bodies that stand for them after all others.
   var bonds = [UUID]()
   /// `free` are the bodies that something else moves, and that no bond holds. `most` is how many there may be, those that stand for a group included. With `shares`, hulls that are alike are
-  /// one in `geometry`, and boxes are not in it: their sizes say all.
-  init(_ bodies: [RigidBody], free: Set<Int> = [], most: Int = 4096, shares: Bool = false) throws {
+  /// one in `geometry`, and boxes are not in it: their sizes say all. `guests` are made of some of the bodies too, and what stands for each comes after the groups. `room` is for so many more
+  /// behind all these, without a mass.
+  init(_ bodies: [RigidBody], free: Set<Int> = [], most: Int = 4096, shares: Bool = false, guests: [BodyGuest] = [], room: Int = 0) throws {
     guard (1...most).contains(bodies.count), Set(bodies.map(\.id)).count == bodies.count else {
       throw ComputeError.invalidBatch
     }
     let hulls = shares ? try Self.hulls(bodies) : [:]
-    var places = [[R3]: Int]()
+    var places = [[R3]: Int](), exact = [ExactShape: Int]()
     let ids = Dictionary(uniqueKeysWithValues: bodies.enumerated().map { ($1.id, $0) })
     let held = Self.held(bodies, ids, free)
     bonds = held.map(\.group)
-    let n = bodies.count + held.count
+    let n = bodies.count + held.count + guests.count + room
     guard n <= most else { throw ComputeError.invalidBatch }
     state = Array(repeating: .zero, count: 4 * n)
     // Below the sizes and inertias: where each lies in the body that stands for its group, with that body's number, and how it is turned in it.
@@ -252,6 +274,15 @@ struct RigidInput {
           offset = places[points] ?? offset
           places[points] = offset
         }
+      case .exact(let shape):
+        // What stands is no more than its surface: there is no telling how heavy that is.
+        guard shares, shape.isLoose || inv == 0 else { throw ComputeError.invalidBatch }
+        kind = shape.isLoose ? 6 : 7
+        inertia = shape.inertia
+        d.z = shape.reach
+        offset = exact[shape] ?? offset
+        exact[shape] = offset
+        if offset == geometry.count { geometry += shape.rows }
       }
       if let hull {
         let h = hull.vertices.reduce(R3.zero) { simd_max($0, simd_abs($1)) }
@@ -289,6 +320,12 @@ struct RigidInput {
       for e in c.impulses { events += [R4(e.impulse, Float(i)), R4(e.lever, Float(e.tick))] }
     }
     for (k, group) in held.enumerated() { hold(group.members, group.strength, as: bodies.count + k, bodies, n) }
+    for (k, guest) in guests.enumerated() {
+      func single(_ v: SIMD3<Double>) -> R3 { R3(v) }
+      let turn = simd_quatf(vector: R4(guest.turn.normalized.vector))
+      hold(guest.bodies, 1e12, as: bodies.count + held.count + k, bodies, n, mass: Float(guest.mass), light: Float(1 / guest.mass), turns: single(1 / guest.inertia), at: single(guest.center), turn, .zero, .zero)
+    }
+    attributes += Array(repeating: U4(5, 0, 0, 0), count: room)
   }
 
   /// Each hull once, worked out side by side.
@@ -304,16 +341,22 @@ struct RigidInput {
     return known
   }
 
+  /// The bodies that joints take. Nothing else holds them.
+  static func jointed(_ bodies: [RigidBody], _ ids: [UUID: Int]) -> Set<Int> {
+    var all = Set<Int>()
+    for (i, b) in bodies.enumerated() where !b.settings.joints.isEmpty {
+      all.insert(i)
+      for j in b.settings.joints { if let k = ids[j.target] { all.insert(k) } }
+    }
+    return all
+  }
   private static func held(_ bodies: [RigidBody], _ ids: [UUID: Int], _ free: Set<Int>) -> [(group: UUID, strength: Float, members: [Int])] {
     guard bodies.contains(where: { $0.settings.bond != nil }) else { return [] }
-    var free = free
-    for (i, b) in bodies.enumerated() where !b.settings.joints.isEmpty {
-      free.insert(i)
-      for j in b.settings.joints { if let k = ids[j.target] { free.insert(k) } }
-    }
+    let free = free.union(jointed(bodies, ids))
     var number = [UUID: Int](), all = [(group: UUID, strength: Float, members: [Int])]()
     for (i, b) in bodies.enumerated() {
-      guard let bond = b.settings.bond, b.settings.mass > 0, !free.contains(i) else { continue }
+      // With a tension they hold by ties, each by itself.
+      guard let bond = b.settings.bond, bond.tension == nil, b.settings.mass > 0, !free.contains(i) else { continue }
       if let k = number[bond.group] {
         all[k].members.append(i)
         // The weakest place breaks.
@@ -328,35 +371,28 @@ struct RigidInput {
 
   /// One body without a shape, at the centre of mass of its members and turned as their inertia lies. A held one has its mass below 0.
   private mutating func hold(_ members: [Int], _ strength: Float, as c: Int, _ bodies: [RigidBody], _ n: Int) {
-    var mass = 0.0, center = SIMD3<Double>.zero, speed = SIMD3<Double>.zero, spin = SIMD3<Double>.zero
+    var speed = SIMD3<Double>.zero, spin = SIMD3<Double>.zero
     for i in members {
       let m = Double(bodies[i].settings.mass)
-      mass += m
-      center += SIMD3<Double>(bodies[i].position) * m
       speed += SIMD3<Double>(bodies[i].settings.velocity) * m
       spin += SIMD3<Double>(bodies[i].settings.angular) * m
     }
-    center /= mass
-    var tensor = simd_double3x3(0)
-    for i in members {
-      let b = bodies[i], m = Double(b.settings.mass), r = SIMD3<Double>(b.position) - center
-      let q = b.rotation.normalized, turn = simd_double3x3(simd_quatd(ix: Double(q.imag.x), iy: Double(q.imag.y), iz: Double(q.imag.z), r: Double(q.real)))
-      let own = 1 / SIMD3<Double>(R3(shapes[i + n].x, shapes[i + n].y, shapes[i + n].z))
-      tensor += turn * simd_double3x3(diagonal: own) * turn.transpose
-      tensor += simd_double3x3(diagonal: SIMD3(repeating: length_squared(r) * m))
-        - simd_double3x3(r * r.x * m, r * r.y * m, r * r.z * m)
-    }
-    let (sizes, axes) = Self.principal(tensor)
-    let q = simd_quatd(axes).normalized
+    let (mass, center, sizes, q) = Self.whole(members.map { i in
+      let b = bodies[i], q = b.rotation.normalized
+      return (Double(b.settings.mass), SIMD3<Double>(b.position), simd_quatd(ix: Double(q.imag.x), iy: Double(q.imag.y), iz: Double(q.imag.z), r: Double(q.real)), 1 / SIMD3<Double>(R3(shapes[i + n].x, shapes[i + n].y, shapes[i + n].z)))
+    })
     let turn = simd_quatf(ix: Float(q.imag.x), iy: Float(q.imag.y), iz: Float(q.imag.z), r: Float(q.real))
-    let place = R3(center), v = R3(speed / mass), w = R3(spin / mass)
-    state[c] = R4(place, Float(1 / mass))
+    hold(members, strength, as: c, bodies, n, mass: Float(mass), light: Float(1 / mass), turns: R3(1 / simd_max(sizes, SIMD3(repeating: 1e-12))), at: R3(center), turn, R3(speed / mass), R3(spin / mass))
+  }
+  /// One body that stands for some, with these numbers: what it weighs, 1 over that and over how hard it is to turn around its own axes, where it is and how it goes.
+  private mutating func hold(_ members: [Int], _ strength: Float, as c: Int, _ bodies: [RigidBody], _ n: Int, mass: Float, light: Float, turns: R3, at place: R3, _ turn: simd_quatf, _ v: R3, _ w: R3) {
+    state[c] = R4(place, light)
     state[c + n] = turn.vector
     state[c + 2 * n] = R4(v, 0)
     state[c + 3 * n] = R4(w, 0)
-    shapes[c] = R4(0, 0, 0, Float(1 / mass))
-    shapes[c + n] = R4(R3(1 / simd_max(sizes, SIMD3(repeating: 1e-12))), 0)
-    shapes[c + 2 * n] = R4(strength, Float(mass), 0, Float(c))
+    shapes[c] = R4(0, 0, 0, light)
+    shapes[c + n] = R4(turns, 0)
+    shapes[c + 2 * n] = R4(strength, mass, 0, Float(c))
     attributes.append(U4(5, 0, 0, 0))
     for i in members {
       let p = turn.inverse.act(bodies[i].position - place), own = (turn.inverse * bodies[i].rotation.normalized).normalized
@@ -368,8 +404,27 @@ struct RigidInput {
     }
   }
 
+  /// Bodies as one, each with what it weighs, where it is, how it is turned and how hard it is to turn around its own axes: what they weigh together, their centre of mass, and how hard they are to
+  /// turn around the axes that they turn evenly about.
+  static func whole(_ bodies: [(mass: Double, place: SIMD3<Double>, turn: simd_quatd, inertia: SIMD3<Double>)]) -> (mass: Double, center: SIMD3<Double>, inertia: SIMD3<Double>, turn: simd_quatd) {
+    var mass = 0.0, center = SIMD3<Double>.zero
+    for b in bodies {
+      mass += b.mass
+      center += b.place * b.mass
+    }
+    center /= mass
+    var tensor = simd_double3x3(0)
+    for b in bodies {
+      let m = b.mass, r = b.place - center, turn = simd_double3x3(b.turn)
+      tensor += turn * simd_double3x3(diagonal: b.inertia) * turn.transpose
+      tensor += simd_double3x3(diagonal: SIMD3(repeating: length_squared(r) * m))
+        - simd_double3x3(r * r.x * m, r * r.y * m, r * r.z * m)
+    }
+    let (sizes, axes) = principal(tensor)
+    return (mass, center, sizes, simd_quatd(axes).normalized)
+  }
   /// The axes about which it turns without pulling to a side (Jacobi's rotations).
-  private static func principal(_ tensor: simd_double3x3) -> (SIMD3<Double>, simd_double3x3) {
+  static func principal(_ tensor: simd_double3x3) -> (SIMD3<Double>, simd_double3x3) {
     var a = tensor, axes = matrix_identity_double3x3
     for _ in 0..<24 {
       let off = [(0, 1), (0, 2), (1, 2)].max { abs(a[$0.0][$0.1]) < abs(a[$1.0][$1.1]) }!

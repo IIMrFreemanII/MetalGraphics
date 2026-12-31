@@ -12,6 +12,18 @@ public struct RigidFrame: Sendable {
   public let tick, pairs, points: Int
   public let penetration, jointError: Float
   public let bodies: [RigidPose]
+
+  /// Where the middles of some of its bodies are and their turns as quaternions, one after the other: as copies and pieces that go their own ways are shown by.
+  public func places(_ range: Range<Int>) -> (middles: [SIMD4<Float>], turns: [SIMD4<Float>]) {
+    var middles = [SIMD4<Float>](), turns = [SIMD4<Float>]()
+    middles.reserveCapacity(range.count)
+    turns.reserveCapacity(range.count)
+    for body in bodies[range] {
+      middles.append(SIMD4(body.position, 1))
+      turns.append(body.rotation.vector)
+    }
+    return (middles, turns)
+  }
 }
 
 /// The completed prefix is immutable. The buffer owns four float4 columns at

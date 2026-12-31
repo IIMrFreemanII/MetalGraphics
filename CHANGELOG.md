@@ -39,6 +39,20 @@ on the processor, `Data.packed(_:)` and `unpacked(_:limit:)` squeeze data, and `
 stacks stand and heavy things rest on light ones, and the same scene comes out the same bit for bit. It and `RigidWorld`, which stays as it is, are both a `SolidWorld`, and `WaterFloats` takes either.
 `RenderScene.bodies` (`BodySettings`) says how many small steps a tick has; a scene without it moves as before. A scene that has it is saved with version 20. [docs/Physics.md](docs/Physics.md).
 
+### What pushes, and what breaks
+
+Things that move by themselves push solid bodies (`BodyWorld(…, driven:)`, `places`), and bodies can be met as they are, with holes and hollows (`ExactShape`, `RigidProxy.exact`). Each piece of a mesh can be a body
+(`RigidSettings.pieces`, `MeshPieces`, `ObjectPieces`), and so can every copy that Scatter or Copy has set (`ObjectCopies.moved(to:)`). A `BodyTie` holds two bodies at a face that they share (`SharedFaces`) and gives way by itself, at a
+strength in MPa (`RigidBond.tension`): a ball makes a hole in a wall and the rest stands. Round things roll out (`RigidSettings.rolling`).
+
+A car goes among all of these and feels them: `VehicleGuest` takes it into a `BodyWorld` as a `BodyGuest`, which anything with a solver of its own can be (`GuestSolver`). `MachineRun(…, led: true)` goes in step with others.
+
+Boxes that rock or fall flat come to rest sooner. A scene whose bodies have no `rolling`, as all that were saved before, keeps its bits. `BodySettings.asShown` says that things without a chosen collider are met by their own form and not by the
+box around them; it is true for new settings and missing in scenes of before, which keep their forms. Clips can hold the ways of pieces and copies. A scene that uses any of this is saved with version 21. [docs/Physics.md](docs/Physics.md),
+[docs/Machines.md](docs/Machines.md), [docs/Operations.md](docs/Operations.md).
+
+**Breaking:** `RigidProxy` has the new case `exact` and `RigidShape` the new case `.exact(ExactShape)`, which a `switch` over them has to name.
+
 ### Skies by the hour, studios and lamps with a size
 
 A sky can be worked out from a few numbers and is kept in the scene as these: `StudioWorld.make(_:)` with `.studio(StudioSky)`, a list of soft boxes and dark cards in a dim room, or `.day(DaySky)`

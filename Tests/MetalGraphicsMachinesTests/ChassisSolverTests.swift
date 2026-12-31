@@ -5,7 +5,7 @@ import simd
 
 /// A vehicle's frame on wheels, arms, springs and tyres, against formulas.
 final class ChassisSolverTests: XCTestCase {
-  private static let radius = 0.289, half = 0.68, base = 2.3, g = 9.81, tick = 1.0 / 120
+  static let radius = 0.289, half = 0.68, base = 2.3, g = 9.81, tick = 1.0 / 120
   private static let names = ["front left", "front right", "rear left", "rear right"]
   /// Controls of the car.
   private static let steer = 0, brake = 1, hill = 2

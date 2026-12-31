@@ -23,7 +23,9 @@ final class GroundPlan {
   let fixed: Int
   /// So many of them, the chassis's own, are gone while their controls are at 0: there is no level ground for them to lie in.
   private var own = 0
-  /// For each eye that looks at the ground and each piece the triangles near it, in a box somewhat larger than it needs.
+  /// So many stay as long as this does. What is after them is only there for a tick (`lay`).
+  private var stays: Int
+  /// For each piece and each eye that looks at the ground the triangles near it, in a box somewhat larger than it needs.
   private var near: [(lower: V3, upper: V3, list: [Int32])]
   private let eyes: Int
   private var found: UnsafeMutableBufferPointer<Int32>
@@ -43,6 +45,7 @@ final class GroundPlan {
       return Piece(
         tree: tree, grip: g.grip, control: g.control ?? -1, place: g.place, axis: simd_normalize(g.axis), slides: g.slides, gain: g.gain, quick: g.quick)
     }
+    stays = c.ground.count
     near = .init(repeating: (V3(repeating: 1), V3(repeating: -1), []), count: eyes * c.ground.count)
     found = .allocate(capacity: max(1, pieces.map(\.tree.triangleCount).max() ?? 1))
   }
@@ -60,9 +63,23 @@ final class GroundPlan {
       let tree = try MeshTree(corners: l.mesh.corners, indices: l.mesh.indices)
       pieces.append(Piece(tree: tree, grip: l.grip, control: -1, place: .zero, axis: up, slides: false, gain: 0, quick: 1))
     }
+    stays = pieces.count
     near = .init(repeating: (V3(repeating: 1), V3(repeating: -1), []), count: eyes * pieces.count)
     found.deallocate()
     found = .allocate(capacity: max(1, pieces.map(\.tree.triangleCount).max() ?? 1))
+  }
+  /// Takes these in place of those that were laid before. `put` says where they are.
+  func lay(_ things: [(tree: MeshTree, grip: Double)]) {
+    pieces.removeLast(pieces.count - stays)
+    near.removeLast(near.count - eyes * stays)
+    for t in things {
+      pieces.append(Piece(tree: t.tree, grip: t.grip, control: -1, place: .zero, axis: up, slides: false, gain: 0, quick: 1))
+      for _ in 0..<eyes { near.append((V3(repeating: 1), V3(repeating: -1), [])) }
+    }
+    let most = things.reduce(0) { max($0, $1.tree.triangleCount) }
+    guard most > found.count else { return }
+    found.deallocate()
+    found = .allocate(capacity: most)
   }
   /// Moves one of those that lie about.
   @inline(__always) func put(_ i: Int, _ f: LooseSolver.Frame) {
@@ -137,7 +154,7 @@ final class GroundPlan {
       let piece = pieces[i], back = piece.turn.transpose, c = back * (center - piece.move)
       let low = c - radius, high = c + radius
       guard all(low .<= piece.tree.upper), all(high .>= piece.tree.lower) else { continue }
-      let a = back * axle, e1 = back * forth, e2 = back * rise, slot = eye * pieces.count + i
+      let a = back * axle, e1 = back * forth, e2 = back * rise, slot = i * eyes + eye
       if !(all(low .>= near[slot].lower) && all(high .<= near[slot].upper)) {
         let more = V3(repeating: 0.15), count = piece.tree.near(low - more, high + more, into: found)
         near[slot] = (low - more, high + more, Array(found[0..<min(count, found.count)]))

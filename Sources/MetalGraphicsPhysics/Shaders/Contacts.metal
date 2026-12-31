@@ -1,81 +1,9 @@
-#include "Bodies.h"
+#include "Shapes.h"
 using namespace bodies;
 // Where two bodies touch: along which way they come apart soonest, and up to eight points between them, four in a row.
 //
 // Round things are lines with a thickness (a ball is one without a length), all others are bodies with flat faces. How far two are apart is told by the way along which they are farthest
 // apart. Things that are fast are moved along their way first, as far as they can go without touching, until they touch or the tick is over.
-
-struct Shape {
-  uint kind;
-  float3 p;       // as seen from where the first of both was when the tick began
-  float4 q;
-  float3 size;
-  float r;        // how thick a round one is around its line
-  uint points,faces,edges;
-  device const float4* data;
-};
-static Shape shapeOf(uint i,uint n,device const float4* s,device const float4* dims,device const uint4* tags,device const float4* geometry) {
-  Shape a;
-  a.kind=tags[i].x;
-  a.p=s[i].xyz;
-  a.q=s[n+i];
-  a.size=dims[i].xyz;
-  a.r=a.kind==BALL || a.kind==CAPSULE ? a.size.x : 0.0f;
-  a.data=geometry+tags[i].y;
-  if(a.kind==HULL) { a.points=uint(a.data[0].x); a.faces=uint(a.data[0].y); a.edges=uint(a.data[0].z); }
-  else if(a.kind==BOX) { a.points=8; a.faces=6; a.edges=12; }
-  else { a.points=a.kind==CAPSULE ? 2 : 1; a.faces=0; a.edges=a.kind==CAPSULE ? 1 : 0; }
-  return a;
-}
-// The corners, faces and edges of a flat one, in its own axes. A box has them in its numbers, any other in a list.
-static float3 corner(thread const Shape& a,uint i) {
-  if(a.kind==BOX) return a.size*float3(i&1 ? 1.0f : -1.0f,i&2 ? 1.0f : -1.0f,i&4 ? 1.0f : -1.0f);
-  if(a.kind==HULL) return a.data[1+i].xyz;
-  return float3(0,a.points<2 ? 0.0f : i==0 ? -a.size.y : a.size.y,0);
-}
-static float4 plane(thread const Shape& a,uint i) {
-  if(a.kind==HULL) return a.data[1+a.points+i];
-  uint k=i>>1;
-  float side=i&1 ? 1.0f : -1.0f;
-  return float4(k==0 ? side : 0.0f,k==1 ? side : 0.0f,k==2 ? side : 0.0f,a.size[k]);
-}
-// Its two ends, and the two faces that meet there.
-static uint4 edge(thread const Shape& a,uint i) {
-  if(a.kind==HULL) return uint4(a.data[1+a.points+a.faces+i]);
-  if(a.kind!=BOX) return uint4(0,1,0,0);
-  uint k=i>>2,u=(k+1)%3,v=(k+2)%3,x=i&1,y=i>>1&1,from=(x<<u)|(y<<v);
-  return uint4(from,from|(1u<<k),2*u+x,2*v+y);
-}
-// The corner that is farthest against a way in its own axes.
-static uint lowest(thread const Shape& a,float3 l) {
-  if(a.kind==BOX) return (l.x<0 ? 1u : 0u)|(l.y<0 ? 2u : 0u)|(l.z<0 ? 4u : 0u);
-  uint best=0;
-  float least=FAR;
-  for(uint i=0;i<a.points;i++) { float x=dot(l,corner(a,i)); if(x<least) { least=x; best=i; } }
-  return best;
-}
-// Where a shape begins along a way.
-static float low(thread const Shape& a,float3 m) {
-  float3 l=turn(back(a.q),m);
-  float c=dot(m,a.p);
-  if(a.kind==BOX) return c-dot(abs(l),a.size);
-  if(a.kind!=HULL) return c-(a.kind==CAPSULE ? abs(l.y)*a.size.y : 0.0f)-a.r;
-  float least=FAR;
-  for(uint i=0;i<a.points;i++) least=min(least,dot(l,a.data[1+i].xyz));
-  return c+least;
-}
-// Where two lines, p+su and q+tv, come closest: s and t, from 0 to 1.
-static float2 closest(float3 p,float3 u,float3 q,float3 v) {
-  float3 r=p-q;
-  float a=dot(u,u),e=dot(v,v),f=dot(v,r),c=dot(u,r);
-  if(a<1e-14f && e<1e-14f) return float2(0,0);
-  if(a<1e-14f) return float2(0,saturate(f/e));
-  if(e<1e-14f) return float2(saturate(-c/a),0);
-  float b=dot(u,v),d=a*e-b*b,s=d>1e-6f*a*e ? saturate((b*f-c*e)/d) : 0.5f,t=(b*s+f)/e;
-  if(t<0) { t=0; s=saturate(-c/a); } else if(t>1) { t=1; s=saturate((b-c)/a); }
-  return float2(s,t);
-}
-static float turned2(float2 a,float2 b) { return a.x*b.y-a.y*b.x; }
 
 // How far two shapes are apart along n, which leads from the second to the first, and what says so.
 struct Apart { float gap; float3 n; uint kind,i,j; float3 at; };
@@ -236,31 +164,6 @@ static float3 witness(thread const Shape& a,thread const Shape& b,thread const A
 
 // MARK: the points
 
-// Places across the normal, half way along it between both, and how far these are apart there.
-struct Spots { float4 at[24]; uint count; float most; };   // none that are farther apart than that
-static void add(thread Spots& all,float2 at,float first,float second) {
-  float gap=first-second;
-  if(gap>all.most) return;
-  uint k=0;
-  while(k<all.count && distance_squared(all.at[k].xy,at)>=1e-8f) k++;
-  if(k<all.count ? gap>=all.at[k].w : k==24) return;
-  all.at[k]=float4(at,0.5f*(first+second),gap);
-  if(k==all.count) all.count++;
-}
-constant float STEEP=0.1f;    // a face that looks less than this along the normal is where a body ends, and none to lie on
-constant float LEVEL=0.02f;   // one that looks at least this much along it can be one of those that touch
-// How far along n a flat one begins and ends, seen from a point in its own axes. Where it is not at all the first is more than the second.
-static float2 through(thread const Shape& a,float3 p,float3 n) {
-  float from=-FAR,till=FAR;
-  for(uint f=0;f<a.faces;f++) {
-    float4 m=plane(a,f);
-    float left=m.w-dot(m.xyz,p),along=dot(m.xyz,n);
-    if(abs(along)<STEEP) { if(left<-1e-5f-1e-6f*abs(m.w)) return float2(FAR,-FAR); }
-    else if(along>0) till=min(till,left/along);
-    else from=max(from,left/along);
-  }
-  return float2(from,till);
-}
 // Where two bodies lie on each other: at the corners of either that are over the other, and where their edges cross, as seen along the normal, which leads from the second to the first. All
 // corners and edges count that are near enough, not only those of one face: what is nearly flat has several faces, and one that lies on some of them would tip from one to the next.
 static void meet(thread const Shape& a,thread const Shape& b,float3 N,float3 t,float3 u,thread Spots& all) {
@@ -317,13 +220,6 @@ static void meet(thread const Shape& a,thread const Shape& b,float3 N,float3 t,f
   }
 }
 
-#define RELAXED memory_order_relaxed
-// The rows that a body had with `other` in the last tick: its pairs lie in the order of their numbers.
-static uint2 sought(device const uint2* spans,device const uint4* pairs,uint i,uint other) {
-  uint from=spans[i].x,till=from+spans[i].y,end=till;
-  while(from<till) { uint k=(from+till)>>1; if(pairs[k].y<other) from=k+1; else till=k; }
-  return from<end && pairs[from].y==other ? pairs[from].zw : uint2(NONE);
-}
 constant uint MANY=8;
 
 kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[buffer(1)]],device const float4* dims [[buffer(2)]],device const uint4* tags [[buffer(3)]],
@@ -332,6 +228,8 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
   device atomic_uint* used [[buffer(13)]],device uint2* fresh [[buffer(14)]],device Arms* arms [[buffer(15)]],uint id [[thread_position_in_grid]]) {
   if(id>=atomic_load_explicit(ctl+PAIRS,RELAXED)) return;
   uint n=w.count.x,i=pairs[id].x,j=pairs[id].y;
+  // Those that are met as they are have kernels of their own (Exact.h).
+  if(tags[i].x>=FIELD || tags[j].x>=FIELD) return;
   pairs[id].z=NONE;
   pairs[id].w=NONE;
   // The rounder one is the first, and of two alike the lower: so it is the same every tick.
@@ -346,8 +244,8 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
   float dt=w.grid.z;
   float3 va=s[2*n+ca].xyz,wa=s[3*n+ca].xyz,vb=s[2*n+cb].xyz,wb=s[3*n+cb].xyz,armA=s[i].xyz-s[ca].xyz,armB=s[j].xyz-s[cb].xyz;
   float3 fall=w.pull.xyz*dt,fallA=s[ca].w!=0 ? fall : float3(0),fallB=s[cb].w!=0 ? fall : float3(0);
-  if(s[ca].w!=0) va+=fall; else { va=0; wa=0; }
-  if(s[cb].w!=0) vb+=fall; else { vb=0; wb=0; }
+  if(s[ca].w!=0) va+=fall;
+  if(s[cb].w!=0) vb+=fall;
   float3 travel=(va+cross(wa,armA)-vb-cross(wb,armB))*dt;
   float reachA=dims[n+i].w,reachB=dims[n+j].w;
   float swing=((a.kind==BALL ? 0.0f : length(wa)*reachA)+(b.kind==BALL || b.kind==PLANE ? 0.0f : length(wb)*reachB))*dt;
@@ -421,7 +319,7 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
     uint at=r==0 ? past.x : past.y;
     if(at==NONE) continue;
     uint z=oldRows[at].code.z;
-    if(colourOf(z)<LAST) colours[r]=colourOf(z);
+    if(colourOf(z)<LAST && isOwn(w,oldRows[at].code.x,ca,cb)) colours[r]=colourOf(z);
     if(dot(oldRows[at].normal.xyz,N)<=0.9f) continue;
     for(uint k=0;k<pointsOf(z);k++) {
       pastA[known]=float3(oldMarks[at].a[k].xyz)*reachA;
@@ -433,9 +331,10 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
   // Of more than four the first row gets those that span the most, and of two that span the same the one that was there before. The second gets what is farthest from all those: something
   // that lies on five corners tips when one is left out.
   float4 to=back(a.q),into=back(b.q);
+  uint goes=w.grid.w==0 ? 0 : a.kind>=BOX ? 1 : b.kind==BALL || b.kind==CAPSULE ? 3 : 2;
   uint chosen[MANY],count=min(all.count,MANY),first=min(count,4u);
   for(uint k=0;k<MANY;k++) chosen[k]=k;
-  if(all.count>4) {
+  if(all.count>(goes>1 ? 2u : 4u)) {
     uint before=0;
     for(uint k=0;k<all.count;k++) {
       float3 p=t*all.at[k].x+u*all.at[k].y+N*all.at[k].z,x=turn(to,p-a.p),y=turn(into,p-b.p);
@@ -447,6 +346,9 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
     best=-FAR;
     for(uint k=0;k<all.count;k++) { float x=distance_squared(all.at[k].xy,p)*(before>>k&1 ? 1.2f : 1.0f); if(x>best) { best=x; chosen[1]=k; } }
     float2 q=all.at[chosen[1]].xy;
+    // A round one lies along a line.
+    if(goes>1) first=count=2;
+    else {
     best=-FAR;
     for(uint k=0;k<all.count;k++) { float x=abs(turned2(q-p,all.at[k].xy-p))*(before>>k&1 ? 1.2f : 1.0f); if(x>best) { best=x; chosen[2]=k; } }
     float2 o=all.at[chosen[2]].xy;
@@ -473,19 +375,20 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
       if(next==MANY) break;
       count++;
     }
+    }
   }
 
   uint lines=count>first ? 2 : 1,place=atomic_fetch_add_explicit(ctl+ROWS,lines,RELAXED);
   if(place+lines>w.room.y) { atomic_fetch_or_explicit(ctl+HALT,MORE_ROWS,RELAXED); return; }
   uint taken=0,sunk=0,seen=0;
-  float deepest=0,bounce=max(s[3*n+i].w,s[3*n+j].w);
+  float deepest=0,bounce=max(s[3*n+i].w,s[3*n+j].w),room=roomOf(i,j,n,dims);
   bool bounces=false;
   for(uint k=0;k<count;k++) {
     uint row=k<first ? place : place+1,at=k<first ? k : k-first;
     float4 x=all.at[chosen[k]];
     float3 p=t*x.x+u*x.y+N*x.z,ra=p-a.p,rb=p-b.p;
     // How fast they come apart when they meet: until then gravity has not pulled for all of the tick.
-    float gap=x.w-moved,fast=dot(N,va+cross(wa,ra+armA)-vb-cross(wb,rb+armB)-(1-time)*(fallA-fallB));
+    float gap=x.w-moved+room,fast=dot(N,va+cross(wa,ra+armA)-vb-cross(wb,rb+armB)-(1-time)*(fallA-fallB));
     float3 inA=turn(to,ra),inB=turn(into,rb);
     // The only point of a round one stays the same while it rolls.
     float best=apartAt;
@@ -511,6 +414,10 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
     if(gap<-NEAR) sunk++;
     if(bounce>0 && fast<-0.7f) bounces=true;
   }
+  if(goes>1) {
+    arms[place].ra[3].w=max(dims[4*n+i].x,dims[4*n+j].x)*(goes>2 ? a.r*b.r/(a.r+b.r) : a.r);
+    rows[place].push[3]=past.x!=NONE && goesOf(oldRows[past.x].code.z)>1 ? oldRows[past.x].push[3] : float4(0);
+  }
   for(uint r=0;r<lines;r++) {
     // The number of a row is its own, whichever thread makes it.
     uint row=place+r,colour=colours[r],number=r==0 ? i<<16|j : j<<16|i;
@@ -521,7 +428,7 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
       if(s[ca].w>0) atomic_fetch_or_explicit(used+ca,1u<<colour,RELAXED);
       if(s[cb].w>0) atomic_fetch_or_explicit(used+cb,1u<<colour,RELAXED);
     }
-    rows[row].code=uint4(ca|cb<<16,number,(r==0 ? first : count-first)|colour<<8|uint(saturate(bounce)*65535)<<16,0);
+    rows[row].code=uint4(ca|cb<<16,number,(r==0 ? first : count-first)|colour<<8|goes<<14|bounced(bounce,goes>0,float(count)),0);
     rows[row].normal=float4(N,sqrt(s[2*n+i].w*s[2*n+j].w));
   }
   pairs[id].z=place;

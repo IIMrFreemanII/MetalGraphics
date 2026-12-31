@@ -305,11 +305,12 @@ extension BodyReference {
     b.p -= origin
     // Who moves, and how: what a group holds goes with it.
     let ca = owner(i), cb = owner(j), dt = BodySolver.tick
-    var va = state[2 * n + ca].three, wa = state[3 * n + ca].three, vb = state[2 * n + cb].three, wb = state[3 * n + cb].three
+    var va = state[2 * n + ca].three, vb = state[2 * n + cb].three
+    let wa = state[3 * n + ca].three, wb = state[3 * n + cb].three
     let armA = state[i].three - state[ca].three, armB = state[j].three - state[cb].three, fall = pull.three * dt
     let fallA = state[ca].w != 0 ? fall : .zero, fallB = state[cb].w != 0 ? fall : .zero
-    if state[ca].w != 0 { va += fall } else { va = .zero; wa = .zero }
-    if state[cb].w != 0 { vb += fall } else { vb = .zero; wb = .zero }
+    if state[ca].w != 0 { va += fall }
+    if state[cb].w != 0 { vb += fall }
     let travel = (va + cross(wa, armA) - vb - cross(wb, armB)) * dt
     let reachA = dims[n + i].w, reachB = dims[n + j].w
     let swing = ((a.kind == ball ? 0 : simd_length(wa) * reachA) + (b.kind == ball || b.kind == plane ? 0 : simd_length(wb) * reachB)) * dt
@@ -386,9 +387,9 @@ extension BodyReference {
     // Of more than four the first row gets those that span the most, and of two that span the same the one that was there before. The second gets what is farthest from all those.
     let to = Self.back(a.q), into = Self.back(b.q)
     var chosen = Array(0..<8), count = min(many.count, 8)
-    let first = min(count, 4)
+    let first = min(count, 4), goes = !input.goes ? 0 : a.kind >= box ? 1 : b.kind == ball || b.kind == capsule ? 3 : 2
     var firstRow = first
-    if many.count > 4 {
+    if many.count > (goes > 1 ? 2 : 4) {
       var before = [Bool](repeating: false, count: many.count)
       for (k, s) in many.enumerated() {
         let p = t * s.x + u * s.y + N * s.z, x = Self.turn(to, p - a.p), y = Self.turn(into, p - b.p)
@@ -409,6 +410,8 @@ extension BodyReference {
       let p = places[chosen[0]]
       chosen[1] = most(over: -far) { simd_distance_squared(places[$0], p) * kept($0) } ?? 1
       let q = places[chosen[1]]
+      // A round one lies along a line.
+      if goes > 1 { (firstRow, count) = (2, 2) } else {
       chosen[2] = most(over: -far) { abs(turned(q - p, places[$0] - p)) * kept($0) } ?? 2
       let o = places[chosen[2]], way: Float = turned(q - p, o - p) < 0 ? -1 : 1
       firstRow = 3
@@ -431,6 +434,7 @@ extension BodyReference {
         guard let next else { break }
         chosen[count] = next
         count += 1
+      }
       }
     }
 
@@ -462,14 +466,19 @@ extension BodyReference {
     }
     numbers.points += count
 
-    let lines = count > firstRow ? 2 : 1, place = rows.count, friction = (state[2 * n + i].w * state[2 * n + j].w).squareRoot()
+    let lines = count > firstRow ? 2 : 1, place = rows.count, friction = (state[2 * n + i].w * state[2 * n + j].w).squareRoot(), finest: Float = goes > 0 ? 4095 : 65535
     for k in 0..<lines {
       let number = UInt32(k == 0 ? i << 16 | j : j << 16 | i), colour = colours[k]
       if colour == Self.pale { fresh.append((place + k, Self.shuffle(number))) } else {
         for body in [ca, cb] where state[body].w > 0 { used[body] |= 1 << colour }
       }
-      rows.append(Row(a: ca, b: cb, number: number, colour: colour, bounce: Float(UInt32(simd_clamp(bounce, 0, 1) * 65535)) / 65535, normal: R4(N, friction),
-                      points: Array(k == 0 ? points[..<min(firstRow, count)] : points[firstRow...])))
+      rows.append(Row(a: ca, b: cb, number: number, colour: colour, bounce: Float(UInt32(simd_clamp(bounce, 0, 1) * finest)) / finest, normal: R4(N, friction),
+                      points: Array(k == 0 ? points[..<min(firstRow, count)] : points[firstRow...]), goes: goes,
+                      stiffer: goes > 0 ? Int(simd_clamp(3 * log2(0.25 * Float(count)) + 0.5, 0, 15)) : 0))
+    }
+    if goes > 1 {
+      rows[place].rolling = max(dims[4 * n + i].x, dims[4 * n + j].x) * (goes > 2 ? a.r * b.r / (a.r + b.r) : a.r)
+      if let first = past.first, lastRows[first].goes > 1 { rows[place].twist = lastRows[first].twist }
     }
     places[key(found, other)] = place..<place + lines
   }

@@ -26,23 +26,57 @@ kernel void bodyStart(WORLD,STATE,CTL,device const float4* before [[buffer(9)]],
   uint n=w.count.x;
   for(uint k=0;k<4;k++) s[k*n+id]=before[k*n+id];
   for(uint k=0;k<3;k++) atomic_store_explicit(bids+k*n+id,0,RELAXED);
+  // What pushes from outside and how hard groups are hit is one for the whole tick.
+  if(w.exact.z>0) return;
   if(id>=w.count.y) atomic_store_explicit(hits+id-w.count.y,0,RELAXED);
   if(w.pushes.x>0) { given[id]=0; given[n+id]=0; }
 }
 kernel void bodyClear(WORLD,CTL,device atomic_uint* heads [[buffer(9)]],ID) {
   if(isHalted(ctl)) return;
-  if(id>0 && id<NUMBERS) atomic_store_explicit(ctl+id,0,RELAXED);
+  // In how many parts the tick is done its first look says.
+  if(id>0 && id<NUMBERS && (id!=LOOKS || w.exact.z==0)) atomic_store_explicit(ctl+id,0,RELAXED);
   if(id<w.count.w) atomic_store_explicit(heads+id,NONE,RELAXED);
+}
+// What moves by itself pushes others and is pushed by none. leads: four times four numbers for each: where it is at the end of the tick with its number, how it is turned there, and how fast
+// it goes and turns. It takes on its speed before the first small step (0), and after each one it is as far as it has come by then: after the last exactly where it has to be.
+kernel void bodyLead(WORLD,STATE,device const float4* leads [[buffer(3)]],PASS,CTL,device const float4* before [[buffer(9)]],ID) {
+  if(id>=w.pushes.w || isHalted(ctl)) return;
+  uint n=w.count.x,i=as_type<uint>(leads[4*id].w);
+  if(pass.x==0) {
+    s[2*n+i].xyz=leads[4*id+2].xyz;
+    s[3*n+i].xyz=leads[4*id+3].xyz;
+  } else if(pass.x+w.exact.z*(w.pushes.z/w.exact.w)<w.pushes.z) {
+    s[i].xyz=before[i].xyz+(float(pass.x)*w.pull.w)*leads[4*id+2].xyz;
+    s[n+i]=turned(s[n+i],w.pull.w*leads[4*id+3].xyz);
+  } else {
+    float4 q=leads[4*id+1];
+    s[i].xyz=leads[4*id].xyz;
+    s[n+i]=dot(q,before[n+i])<0 ? -q : q;
+  }
 }
 // The groups that no longer hold from this tick on: 1 for each of them in `frees`.
 kernel void bodyFree(WORLD,STATE,DIMS,CTL,device const uint* frees [[buffer(8)]],ID) {
   if(isHalted(ctl)) return;
   uint n=w.count.x,first=w.count.y;
   if(id>=first) { if(frees[id-first]!=0) s[id].w=0; }
-  else if(s[id].w<0 && frees[uint(dims[2*n+id].w)-first]!=0) s[id].w=-s[id].w;
+  else if(s[id].w<0) {
+    uint c=uint(dims[2*n+id].w);
+    if(c>=first && frees[c-first]!=0) s[id].w=-s[id].w;
+  }
 }
-// The N·m·s that make a body turn so much faster.
-static float3 stopping(float4 q,float3 gives,float3 spin) { return turn(q,turn(back(q),spin)/gives); }
+// What is another whole from this tick on because ties gave way: three rows for each. One that stands for what hangs together now is put where the one has it that it came off from, and goes on
+// as that does; for another only 1 over its mass changes.
+kernel void bodyRegroup(WORLD,STATE,CTL,device const float4* moves [[buffer(8)]],device const float4* before [[buffer(9)]],ID) {
+  if(id>=w.ties.w || isHalted(ctl)) return;
+  uint n=w.count.x,i=as_type<uint>(moves[3*id].w),c=as_type<uint>(moves[3*id+2].y);
+  float light=moves[3*id+2].x;
+  if(c==NONE) { s[i].w=light; return; }
+  float3 r=turn(before[n+c],moves[3*id].xyz),spin=before[3*n+c].xyz;
+  s[i]=float4(before[c].xyz+r,light);
+  s[n+i]=normalize(times(before[n+c],moves[3*id+1]));
+  s[2*n+i]=float4(before[2*n+c].xyz+cross(spin,r),0);
+  s[3*n+i]=float4(spin,0);
+}
 // What pushes bodies in this tick, one for each, of four times four numbers: N·s with the number of the body, N·m·s, and how much faster it goes and turns beside that. What may touch is
 // looked for with all of it; the small steps then take equal shares, or what lies there would slide a little in the first of them however well it holds.
 kernel void bodyPush(WORLD,STATE,DIMS,CTL,device const float4* pushes [[buffer(8)]],device float4* given [[buffer(11)]],ID) {
@@ -70,7 +104,7 @@ kernel void bodyPushHeld(WORLD,STATE,DIMS,CTL,device const float4* pushes [[buff
     given[n+c].xyz+=t;
     s[2*n+c].xyz+=s[c].w*v;
     s[3*n+c].xyz+=turning(s[n+c],dims[n+c].xyz)*t;
-    atomic_fetch_add_explicit(hits+c-w.count.y,hit(length(v),dims[2*n+c]),RELAXED);
+    if(c>=w.count.y) atomic_fetch_add_explicit(hits+c-w.count.y,hit(length(v),dims[2*n+c]),RELAXED);
   }
 }
 
@@ -102,6 +136,11 @@ kernel void bodyReach(WORLD,STATE,DIMS,TAGS,CTL,device float4* bounds [[buffer(8
     float3 spin=s[3*n+c].xyz;
     move=(s[2*n+c].xyz+w.pull.xyz*dt+cross(spin,s[i].xyz-s[c].xyz))*dt;
     if(kind!=BALL) h=min(h+length(spin)*reach*dt,float3(reach));
+  } else if(w.pushes.w>0) {
+    // By itself, and nothing pulls it down.
+    float3 spin=s[3*n+c].xyz;
+    move=(s[2*n+c].xyz+cross(spin,s[i].xyz-s[c].xyz))*dt;
+    if(kind!=BALL) h=min(h+length(spin)*reach*dt,float3(reach));
   }
   h+=NEAR+0.5f*abs(move);
   uint level=levelOf(w,2*max(h.x,max(h.y,h.z)));
@@ -117,9 +156,9 @@ kernel void bodyInsert(WORLD,CTL,device const float4* bounds [[buffer(8)]],devic
 }
 // lists: the planes, then for each body where its own list begins and after the last where that ends, then those lists: with whom it does not touch.
 static bool mayMeet(uint i,uint j,uint n,uint planes,device const float4* s,device const float4* dims,device const uint4* tags,device const uint* lists) {
-  if(s[i].w==0 && s[j].w==0) return false;
+  uint a=ownerOf(i,n,s,dims),b=ownerOf(j,n,s,dims);
+  if(a==b || (s[a].w==0 && s[b].w==0)) return false;
   if(!(tags[i].z&tags[j].w) || !(tags[j].z&tags[i].w)) return false;
-  if(s[i].w<0 && s[j].w<0 && ownerOf(i,n,s,dims)==ownerOf(j,n,s,dims)) return false;
   for(uint k=lists[planes+i];k<lists[planes+i+1];k++) if(lists[k]==j) return false;
   return true;
 }
@@ -230,6 +269,18 @@ kernel void bodySizes(WORLD,PASS,CTL,device uint* bins [[buffer(11)]],device uin
     if(halted) for(uint k=1;k<SIZES;k++) send(sizes,k,0);
     return;
   }
+  if(pass.x==2) {
+    // Where something thin and fast comes near another the tick is given again in parts (bodyShare).
+    if(w.exact.z==0 && (atomic_load_explicit(ctl+HALT,RELAXED)&~MORE_PARTS)==0 && max(1u,atomic_load_explicit(ctl+LOOKS,RELAXED))!=w.exact.w) {
+      atomic_fetch_or_explicit(ctl+HALT,OTHER_LOOKS,RELAXED);
+      halted=true;
+    }
+    uint parts=halted ? 0 : atomic_load_explicit(ctl+PARTS,RELAXED);
+    bool few=parts<=FEW_PARTS;
+    send(sizes,OF_PARTS,few ? 64*parts : 0);
+    send(sizes,OF_MANY_PARTS,few ? 0 : parts);
+    return;
+  }
   send(sizes,OF_ROWS,halted ? 0 : atomic_load_explicit(ctl+ROWS,RELAXED));
   send(sizes,OF_FRESH,halted ? 0 : atomic_load_explicit(ctl+FRESH,RELAXED));
   for(uint k=0;k<96;k++) bins[k]=0;
@@ -289,12 +340,14 @@ kernel void bodyTake(WORLD,STATE,PASS,CTL,device Row* rows [[buffer(7)]],device 
 kernel void bodyCount(CTL,device Row* rows [[buffer(7)]],device atomic_uint* bins [[buffer(11)]],ID) {
   if(id>=atomic_load_explicit(ctl+ROWS,RELAXED)) return;
   uint z=rows[id].code.z,c=colourOf(z);
+  if(c==BEHIND) return;
   if(c==PALE) { c=LAST; rows[id].code.z=coloured(z,c); }
   atomic_fetch_add_explicit(bins+c,1,RELAXED);
 }
 kernel void bodySort(CTL,device const Row* rows [[buffer(7)]],device uint* sorted [[buffer(10)]],device atomic_uint* bins [[buffer(11)]],ID) {
   if(id>=atomic_load_explicit(ctl+ROWS,RELAXED)) return;
   uint c=colourOf(rows[id].code.z);
+  if(c==BEHIND) return;
   sorted[atomic_load_explicit(bins+32+c,RELAXED)+atomic_fetch_add_explicit(bins+64+c,1,RELAXED)]=id;
 }
 // Those without a colour in an order that is the same every time, but not that of their numbers: a row of things that lean on each other would always be solved from one end.
@@ -325,13 +378,13 @@ kernel void bodyOrder(device const Row* rows [[buffer(7)]],device uint* sorted [
 
 // MARK: small steps
 
-// Gravity, a share of what pushes from outside, and all that the rows pushed a body with in the last small step once more: `base` is how fast it was before that. In the first one they push
-// it themselves, for they are new, and what pushes from outside is there already.
+// Gravity, a share of what pushes from outside, and all that the rows pushed a body with in the last small step once more: `base` is how fast it was before that (1). In the first one of a tick
+// they push it themselves, for they are new, and what pushes from outside is there already (0); in the first one after another look only the rows are new (2).
 kernel void bodyPull(WORLD,STATE,DIMS,PASS,CTL,device float4* base [[buffer(8)]],device const float4* given [[buffer(13)]],ID) {
   uint n=w.count.x,i=id;
   if(s[i].w<=0 || isHalted(ctl)) return;
   float3 v=s[2*n+i].xyz,spin=s[3*n+i].xyz,more=0,turns=0;
-  if(pass.x>0) { more=v-base[i].xyz; turns=spin-base[n+i].xyz; }
+  if(pass.x==1) { more=v-base[i].xyz; turns=spin-base[n+i].xyz; }
   if(w.pushes.x>0) {
     float share=1/float(w.pushes.z);
     if(pass.x==0) share-=1;
@@ -364,17 +417,80 @@ kernel void bodyDrift(WORLD,STATE,DIMS,CTL,device float4* base [[buffer(8)]],ID)
   base[n+i].xyz+=then-spin;
 }
 
-static void press(constant World& w,device float4* s,device const float4* before,device const float4* dims,device Row* rows,device const Arms* arms,uint at,uint how) {
+// Where the points of a row go along: all scenes but old ones. How that goes is seen once, as it begins: while the points of what comes down take turns its spin swings to and fro, and a push that
+// is taken back in another place than it was given would leave it turning.
+static void pressAlong(constant World& w,device Row* rows,device const Arms* arms,uint at,uint how,thread Mover& a,thread Mover& b,float3 ma,float3 mb,float4 da,float4 db,float3 apart) {
+  uint4 code=rows[at].code;
+  uint count=pointsOf(code.z),goes=goesOf(code.z);
+  float4 N=rows[at].normal,soft=code.z>>28!=0 ? softened(w,code.z) : w.soft;
+  float3 u=N.xyz;
+  // It pushes where the point is by the middle of the step: an arm that stays as it was leads what lies on a turntable off along a straight line.
+  float h=w.pull.w,ahead=how==APART ? 0.5f*h : 0.0f,all=0;
+  float3 spins=goes==1 ? ahead*a.w : float3(0),slips=apart+ahead*(a.v-b.v);
+  // Each point moves the others: when that is much it goes over them once more, and when something comes down fast until it is even, or what falls flat would tip to the side of its first corner.
+  for(uint round=0;round<MORE_ROUNDS;round++) {
+    float most=0,changed=0;
+    all=0;
+    for(uint k=0;k<count;k++) {
+      float4 x=arms[at].ra[k],f=rows[at].push[k];
+      float3 ra=x.xyz,rb=arms[at].rb[k].xyz,to_=0,on=0;
+      if(goes==1) to_=moved(da,ra);
+      if(goes<3) on=moved(db,rb);
+      float gap=x.w+dot(u,(ma+to_)-(mb+on)),back_=0,share=1,keep=0;
+      ra+=to_;
+      ra+=cross(spins,ra);
+      if(goes<3) rb=slips+ra;
+      if(gap>0) back_=gap/h;
+      else if(how==APART) { back_=max(soft.x*min(0.0f,gap+SINK),-soft.w); share=soft.y; keep=soft.z; }
+      float to=max(0.0f,f.w-share*(dot(u,speedAt(a,b,ra,rb))+back_)/gives(a,b,ra,rb,u)-keep*f.w);
+      push(a,b,ra,rb,(to-f.w)*u);
+      // Friction: against the way it slides, but no more than its share of what presses.
+      float3 v=speedAt(a,b,ra,rb),slides=v-u*dot(u,v),rubs=f.xyz-slides/gives(a,b,ra,rb,unit(slides,beside(u)));
+      rubs-=u*dot(u,rubs);
+      rubs*=min(1.0f,N.w*to/max(length(rubs),1e-10f));
+      push(a,b,ra,rb,rubs-f.xyz);
+      rows[at].push[k]=float4(rubs,to);
+      all+=to;
+      most=max(most,max(to,f.w));
+      changed=max(changed,max(abs(to-f.w),length(rubs-f.xyz)));
+    }
+    if(goes>1) {
+      // It rolls on more than a point, so that holds it back around any axis, by a share of what presses.
+      float3 was=rows[at].push[3].xyz,spin=a.w-b.w,d=unit(spin,u),t=was-spin/max(dot(d,a.turns*d+b.turns*d),1e-10f);
+      t*=min(1.0f,arms[at].ra[3].w*all/max(length(t),1e-10f));
+      twist(a,b,t-was);
+      rows[at].push[3]=float4(t,0);
+    }
+    if(round==0 ? changed<=EVEN*most : changed*(a.m+b.m)<=SLOW) break;
+  }
+  if(how!=REST) return;
+  for(uint k=0;k<count;k++) if(rows[at].push[k].w>0) code.z|=8u<<k;
+  if(goes==1 && count>1) {
+    // What lies flat loses a little when it rocks, as something round does when it rolls: by a share of what presses, and by half of how wide it lies across the way that it turns.
+    float3 spin=a.w-b.w;
+    spin-=u*dot(u,spin);
+    float3 d=unit(spin,beside(u)),e=cross(u,d);
+    float least=FAR,most=-FAR;
+    for(uint k=0;k<count;k++) { float x=dot(arms[at].ra[k].xyz,e); least=min(least,x); most=max(most,x); }
+    twist(a,b,-min(length(spin)/max(dot(d,a.turns*d+b.turns*d),1e-10f),0.5f*w.spring.z*all*(most-least))*d);
+  }
+  code.w=as_type<uint>(as_type<float>(code.w)+all);
+  rows[at].code=code;
+}
+
+// `along` is known when this is compiled: whether the points of a row go along with what they are on.
+static void press(constant World& w,device float4* s,device const float4* before,device const float4* dims,device Row* rows,device const Arms* arms,uint at,uint how,bool along) {
   uint n=w.count.x;
   uint4 code=rows[at].code;
-  uint i=code.x&0xffff,j=code.x>>16,count=pointsOf(code.z);
-  float bounce=float(code.z>>16)/65535;
+  uint i=code.x&0xffff,j=code.x>>16,count=pointsOf(code.z),goes=along ? goesOf(code.z) : 0;
+  float bounce=bounceOf(code.z,along);
   if(how==BOUNCE && bounce==0) return;
   float4 N=rows[at].normal;
   float3 u=N.xyz;
   Mover a=moverOf(i,n,s,dims),b=moverOf(j,n,s,dims);
   if(how==AGAIN) {
     for(uint k=0;k<count;k++) { float4 f=rows[at].push[k]; push(a,b,arms[at].ra[k].xyz,arms[at].rb[k].xyz,f.xyz+f.w*u); }
+    if(goes>1) twist(a,b,rows[at].push[3].xyz);
   } else if(how==BOUNCE) {
     float sum=0;
     for(uint k=0;k<count;k++) {
@@ -390,6 +506,7 @@ static void press(constant World& w,device float4* s,device const float4* before
     float h=w.pull.w;
     float4 da=between(s[n+i],before[n+i]),db=between(s[n+j],before[n+j]);
     float3 ma=s[i].xyz-before[i].xyz,mb=s[j].xyz-before[j].xyz;
+    if(along) { pressAlong(w,rows,arms,at,how,a,b,ma,mb,da,db,s[i].xyz-s[j].xyz); leave(a,i,n,s); leave(b,j,n,s); return; }
     // Each point moves the others: when that is much it goes over them once more, or what comes down on an edge would tip to the side of its first corner.
     for(uint round=0;round<ROUNDS;round++) {
       float most=0,changed=0;
@@ -402,13 +519,13 @@ static void press(constant World& w,device float4* s,device const float4* before
         float to=max(0.0f,f.w-share*(dot(u,speedAt(a,b,ra,rb))+back_)/gives(a,b,ra,rb,u)-keep*f.w);
         push(a,b,ra,rb,(to-f.w)*u);
         // Friction: against the way it slides, but no more than its share of what presses.
-        float3 v=speedAt(a,b,ra,rb),slides=v-u*dot(u,v),along=f.xyz-slides/gives(a,b,ra,rb,unit(slides,beside(u)));
-        along-=u*dot(u,along);
-        along*=min(1.0f,N.w*to/max(length(along),1e-10f));
-        push(a,b,ra,rb,along-f.xyz);
-        rows[at].push[k]=float4(along,to);
+        float3 v=speedAt(a,b,ra,rb),slides=v-u*dot(u,v),rubs=f.xyz-slides/gives(a,b,ra,rb,unit(slides,beside(u)));
+        rubs-=u*dot(u,rubs);
+        rubs*=min(1.0f,N.w*to/max(length(rubs),1e-10f));
+        push(a,b,ra,rb,rubs-f.xyz);
+        rows[at].push[k]=float4(rubs,to);
         most=max(most,max(to,f.w));
-        changed=max(changed,max(abs(to-f.w),length(along-f.xyz)));
+        changed=max(changed,max(abs(to-f.w),length(rubs-f.xyz)));
       }
       if(changed<=EVEN*most) break;
     }
@@ -424,12 +541,27 @@ static void press(constant World& w,device float4* s,device const float4* before
 }
 kernel void bodyPress(WORLD,STATE,DIMS,PASS,device Row* rows [[buffer(7)]],device const float4* before [[buffer(9)]],device const uint* sorted [[buffer(10)]],
   device const uint* bins [[buffer(11)]],device const Arms* arms [[buffer(15)]],ID) {
-  if(id<bins[pass.x]) press(w,s,before,dims,rows,arms,sorted[bins[32+pass.x]+id],pass.y);
+  if(id<bins[pass.x]) press(w,s,before,dims,rows,arms,sorted[bins[32+pass.x]+id],pass.y,false);
 }
 kernel void bodyPressLast(WORLD,STATE,DIMS,PASS,device Row* rows [[buffer(7)]],device const float4* before [[buffer(9)]],device const uint* sorted [[buffer(10)]],
   device const uint* bins [[buffer(11)]],device const Arms* arms [[buffer(15)]],ID) {
   if(id>0) return;
-  for(uint k=0;k<bins[LAST];k++) press(w,s,before,dims,rows,arms,sorted[bins[32+LAST]+k],pass.y);
+  for(uint k=0;k<bins[LAST];k++) press(w,s,before,dims,rows,arms,sorted[bins[32+LAST]+k],pass.y,false);
+}
+// A row with those that belong to it.
+static void pressAll(constant World& w,device float4* s,device const float4* before,device const float4* dims,device Row* rows,device const Arms* arms,uint at,uint how) {
+  uint last=at;
+  while((rows[last].code.z&GOES_ON)!=0) last++;
+  for(uint k=at;k<=last;k++) press(w,s,before,dims,rows,arms,k,how,true);
+}
+kernel void bodyPressAlong(WORLD,STATE,DIMS,PASS,device Row* rows [[buffer(7)]],device const float4* before [[buffer(9)]],device const uint* sorted [[buffer(10)]],
+  device const uint* bins [[buffer(11)]],device const Arms* arms [[buffer(15)]],ID) {
+  if(id<bins[pass.x]) pressAll(w,s,before,dims,rows,arms,sorted[bins[32+pass.x]+id],pass.y);
+}
+kernel void bodyPressAlongLast(WORLD,STATE,DIMS,PASS,device Row* rows [[buffer(7)]],device const float4* before [[buffer(9)]],device const uint* sorted [[buffer(10)]],
+  device const uint* bins [[buffer(11)]],device const Arms* arms [[buffer(15)]],ID) {
+  if(id>0) return;
+  for(uint k=0;k<bins[LAST];k++) pressAll(w,s,before,dims,rows,arms,sorted[bins[32+LAST]+k],pass.y);
 }
 
 // MARK: how it ends
@@ -459,7 +591,7 @@ kernel void bodyHits(WORLD,DIMS,CTL,device const Row* rows [[buffer(7)]],device 
 // broken: for the processor, the groups that no longer hold. It frees what they held and gives the tick again.
 kernel void bodyBreak(WORLD,STATE,CTL,device uint* broken [[buffer(8)]],device const uint* hits [[buffer(14)]],ID) {
   uint c=w.count.y+id;
-  if(c>=w.count.x || s[c].w<=0 || (atomic_load_explicit(ctl+HALT,RELAXED)&~BREAKS)!=0 || hits[id]<=65536) return;
+  if(c>=w.count.x || s[c].w<=0 || (atomic_load_explicit(ctl+HALT,RELAXED)&~(BREAKS|SNAPS))!=0 || hits[id]<=65536) return;
   broken[id]=1;
   atomic_fetch_or_explicit(ctl+HALT,BREAKS,RELAXED);
 }

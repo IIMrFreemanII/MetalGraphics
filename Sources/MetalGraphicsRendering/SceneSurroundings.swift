@@ -41,8 +41,11 @@ public struct SceneSurroundings: Equatable, Sendable {
   /// What goes off among the loose things. Without any there is none.
   var bursts = [MachineBurst]()
   var path: DrivePath?
+  /// Whether the vehicle goes among the scene's solid bodies (`VehicleGuest`), for some of them its own solver cannot take, as what is held together or hangs on joints. Then none of the loose
+  /// things is its own.
+  public private(set) var isAmongBodies = false
   public init() {}
-  public var isEmpty: Bool { ground.isEmpty && loose.isEmpty && path == nil }
+  public var isEmpty: Bool { ground.isEmpty && loose.isEmpty && path == nil && !isAmongBodies }
   /// What it stands on, and what it moves.
   public var groundIDs: Set<UUID> { Set(ground.map(\.id)) }
   public var looseIDs: Set<UUID> { Set(loose.map(\.id)) }
@@ -50,17 +53,37 @@ public struct SceneSurroundings: Equatable, Sendable {
   /// The vehicle whose surroundings the loose things of a scene are: the first one. All vehicles stand on the ground.
   public static func host(_ objects: [SceneObject]) -> UUID? { objects.first { $0.assembly?.definition.isVehicle == true }?.id }
   /// The loose things that a scene's first vehicle has, and the rigid bodies no longer: shapes of their own with a mass, which
-  /// hang on no joint and are not held together with others. What a scene with a workcell has loose stays with its hand.
-  public static func loose(in objects: [SceneObject]) -> Set<UUID> {
-    guard host(objects) != nil, !objects.contains(where: { $0.rig?.kind == .workcell }) else { return [] }
+  /// hang on no joint and are not held together with others. What a scene with a workcell has loose stays with its hand. It has none of them where it goes among the solid bodies itself: `bodies`
+  /// is how the scene has these.
+  public static func loose(in objects: [SceneObject], _ bodies: BodySettings? = nil) -> Set<UUID> {
+    guard host(objects) != nil, !objects.contains(where: { $0.rig?.kind == .workcell }), !goesAmong(bodies, objects) else { return [] }
     let held = held(objects)
     return Set(objects.lazy.filter { $0.physics?.mass != 0 && takes($0, held) }.map(\.id))
+  }
+  /// Whether the first vehicle of a scene goes among its solid bodies: when these are worked out as they are drawn, one of them is more than its own solver takes, and it has something solid to run
+  /// into them with.
+  public static func goesAmong(_ bodies: BodySettings?, _ objects: [SceneObject]) -> Bool {
+    guard bodies?.asShown == true, let host = objects.first(where: { $0.assembly?.definition.isVehicle == true }), !objects.contains(where: { $0.rig?.kind == .workcell }),
+          host.assembly?.definition.machine?.model.chassis?.solids.contains(where: isSolid) == true else { return false }
+    let held = held(objects), copied = Set(objects.lazy.flatMap { $0.copies.lazy.map(\.of) })
+    return objects.contains { $0.id != host.id && $0.physics != nil && (!takes($0, held) || copied.contains($0.id)) }
+  }
+  /// Whether points can be the corners of a body: they do not all lie in a plane.
+  private static func isSolid(_ p: [SIMD3<Double>]) -> Bool {
+    guard p.count > 3 else { return false }
+    func far(_ how: (SIMD3<Double>) -> Double) -> SIMD3<Double> { p.max { how($0) < how($1) }! }
+    let a = far { simd_distance_squared($0, p[0]) }, b = far { simd_distance_squared($0, a) }, long = simd_distance(a, b)
+    guard long > 1e-3 else { return false }
+    let c = far { simd_length_squared(simd_cross($0 - a, b - a)) }, n = simd_cross(b - a, c - a)
+    guard simd_length(n) > 1e-3 * long * long else { return false }
+    return p.contains { abs(simd_dot($0 - a, simd_normalize(n))) > 1e-3 * long }
   }
   /// What joints hang on.
   private static func held(_ objects: [SceneObject]) -> Set<UUID> { objects.reduce(into: []) { all, o in o.physics?.joints.forEach { all.insert($0.target) } } }
   private static func takes(_ o: SceneObject, _ held: Set<UUID>) -> Bool {
-    guard let p = o.physics, p.joints.isEmpty, p.bond == nil, o.assembly == nil, o.rig == nil, o.clip == nil, o.mesh?.copies == nil else { return false }
-    return o.generator?.animated != true && o.generator?.study == nil && (p.mass == 0 || !held.contains(o.id))
+    guard let p = o.physics, p.joints.isEmpty, p.bond == nil, !o.movesByItself, o.mesh?.copies == nil else { return false }
+    // Its solver takes simple forms only, and each thing whole.
+    return p.mass == 0 || p.pieces != true && p.proxy != .exact && !held.contains(o.id)
   }
   /// Where a ray in the scene first meets the ground: what is marked as it, or the level at that height. For a path drawn on it.
   public func ground(from eye: SIMD3<Float>, along way: SIMD3<Float>, level: Float) -> SIMD3<Float>? {
@@ -85,11 +108,12 @@ public struct SceneSurroundings: Equatable, Sendable {
   /// Says what a vehicle cannot have around it.
   public func validate() throws { try VehiclePlace(root: .init(), drawn: Frame(.zero, degrees: .zero)).world(self)?.validate() }
 
-  /// What `vehicle` finds. Things that hang on joints are the rigid bodies' own.
-  public init(of vehicle: SceneObject, in objects: [SceneObject]) {
+  /// What `vehicle` finds. Things that hang on joints are the rigid bodies' own, and all are where it goes among those.
+  public init(of vehicle: SceneObject, in objects: [SceneObject], _ bodies: BodySettings? = nil) {
     guard vehicle.assembly?.definition.isVehicle == true else { return }
     path = vehicle.path.flatMap { $0.points.count > 1 ? $0 : nil }
-    let held = Self.held(objects), mine = Self.host(objects) == vehicle.id ? Self.loose(in: objects) : []
+    let isHost = Self.host(objects) == vehicle.id, held = Self.held(objects), mine = isHost ? Self.loose(in: objects, bodies) : []
+    isAmongBodies = isHost && Self.goesAmong(bodies, objects)
     for o in objects {
       guard let p = o.physics, p.mass == 0 ? Self.takes(o, held) : mine.contains(o.id) else { continue }
       let thing = Thing(id: o.id, name: o.name, shape: o.shape, mesh: o.mesh, transform: o.transform, physics: p)
@@ -99,9 +123,16 @@ public struct SceneSurroundings: Equatable, Sendable {
   }
 }
 
+extension SceneObject {
+  /// Whether it goes its own way along the timeline: by a track, by its joints, as a figure or a machine does. With physics it pushes what is loose, and nothing pushes it back.
+  public var movesByItself: Bool { clip != nil || rig != nil || assembly != nil || generator?.animated == true || generator?.study != nil }
+}
+
 extension AssemblyDefinition {
   /// Whether it drives: its machine has a chassis on wheels.
   public var isVehicle: Bool { machine?.model.chassis != nil }
+  /// How many solid parts the frame of a vehicle has, with which it runs into things.
+  public var solidCount: Int { machine?.model.chassis?.solids.count ?? 0 }
   /// Whether it has tyres that wear, and so smoke where they slide.
   public var hasSmokingTyres: Bool { machine?.model.chassis?.corners.contains { $0.tyre.heat != nil } == true }
   /// Whether it has an engine with an exhaust, in which mixture may burn.

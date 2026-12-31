@@ -14,13 +14,16 @@ final class LooseSolver {
   private static let turn = 3, flow = 7, spin = 10, still = 13
   /// Seconds after which it sleeps, and the speed below which it counts as still.
   private static let rests = 0.4, calm = 0.02
-  /// How fast a contact swings, in rad/s: a thing of any weight sinks 0.015 mm into the ground.
-  private static let stiff = 800.0
+  /// How fast a contact swings, in rad/s: a thing of any weight sinks 0.015 mm into the ground. What others lead begins every tick anew where they have it, so there it has to bear a wheel at once:
+  /// a brick of 4 kg gives by 0.2 mm under 2,000 N.
+  private static let stiff = 800.0, stiffer = 1600.0
   /// Contacts are found this far ahead, and looked for again after moving a little less.
   private static let ahead = 0.004, again = 0.003
   /// What is drawn inside something else comes out slowly: past the depth at which a contact alone would throw it out at this
   /// speed, in m/s, it is ten times softer.
   private static let gentle = 0.5
+  /// In m/s.
+  private static let away = 3.0
 
   struct Thing {
     let hull: HullShape?
@@ -50,6 +53,8 @@ final class LooseSolver {
     let two: Other
     /// How far they may still move before they are compared again.
     var left = 0.0
+    /// How deep they are in each other by themselves where others lead them: only what is deeper pushes them apart.
+    var rest = 0.0
     var contacts = [Contact]()
   }
 
@@ -70,6 +75,11 @@ final class LooseSolver {
   private let bursts: [MachineBurst]
   /// The triangles of each piece of ground: the normals across their three sides, or their own where nothing follows.
   private let across: [[(V3, V3, V3)]]
+  /// What stands among those that are only here for a tick, or goes its way whatever pushes it. The ground has them after the loose ones.
+  private var fixed = [(frame: Frame, moves: Bool, form: MachineForm)]()
+  /// Which of those that are only here for a tick each is, the loose ones first, and what it got, about its middle. Empty for things that lie about for good.
+  private var order = [Int](), got = [MachinePush]()
+  private var isLed: Bool { !order.isEmpty }
   private var frames: [Frame]
   private var force, torque: [V3]
   private var pairs = [Pair]()
@@ -121,10 +131,63 @@ final class LooseSolver {
     reach = .init(repeating: 0, count: count)
     reset()
   }
+  /// A side of the vehicle that pushes along its axle alone.
+  struct Side { let hull: HullShape, frame: Int, axle: V3 }
+  /// Things that others lead and that are near the wheels in one tick, in place of `own`, which has none. They go by themselves for as long as it lasts, on the ground and against each other, and
+  /// `given` is what they got from the vehicle. Its seconds are `pace` times as long as those of whoever leads them.
+  init(near all: [MachineNear], pace: Double, sides: [Side], in own: LooseSolver) {
+    (ground, gravity, up, across, bursts) = (own.ground, own.gravity, own.up, own.across, [])
+    let loose = all.indices.filter { all[$0].isLoose }, others = all.indices.filter { !all[$0].isLoose }
+    order = loose + others
+    got = .init(repeating: MachinePush(), count: all.count)
+    count = loose.count
+    let l = log(1e-3), calm = -l / (.pi * .pi + l * l).squareRoot()
+    /// Where the middle is that its form has, and how that goes.
+    func frame(_ t: MachineNear) -> Frame {
+      let turn = t.turn.double, arm = turn.act(t.form.center), x = V3(t.place) + arm, w = V3(t.spin) / pace
+      return Frame(origin: x, turn: M3(turn), flow: V3(t.speed) / pace + simd_cross(w, arm), spin: w, pivot: x)
+    }
+    things = loose.map { i in
+      let t = all[i], f = t.form, inertia = M3(diagonal: V3(t.inertia)), at = frame(t)
+      return Thing(
+        hull: f.hull, radius: f.radius, mass: Double(t.mass), center: f.center, inertia: inertia, light: inertia.inverse, grip: Double(t.grip), bounce: 0, calm: calm, place: V3(t.place),
+        facing: t.turn.double, speed: at.flow, spin: at.spin, pushes: [], middle: f.middle, half: f.half)
+    }
+    fixed = others.map { i in
+      let f = frame(all[i])
+      return (f, f.flow != .zero || f.spin != .zero, all[i].form)
+    }
+    hulls = sides.map(\.hull)
+    solids = sides.map { ($0.frame, $0.axle) }
+    bodies = hulls.map(\.center)
+    vehicle = .init(repeating: .init(), count: 1 + (sides.map(\.frame).max() ?? 0))
+    ground.lay(order.map { (all[$0].form.tree, min(1.2, Double(all[$0].grip) / 0.6)) })
+    state = .allocate(capacity: count * Self.size + 1)
+    state.initialize(repeating: 0, count: count * Self.size + 1)
+    frames = .init(repeating: .init(), count: count)
+    force = .init(repeating: .zero, count: count)
+    torque = force
+    crowd = .init(repeating: 0, count: count)
+    reach = .init(repeating: 0, count: count)
+    reset()
+    for k in fixed.indices { ground.put(count + k, fixed[k].frame) }
+  }
   deinit {
     state.deallocate()
     heard?.deallocate()
   }
+  /// What each of those that are near the wheels got so far, in the order in which they were given.
+  var given: [MachinePush] {
+    var out = got
+    for (k, i) in order.enumerated() {
+      let (turn, center) = k < count ? (M3(things[k].facing), things[k].center) : (fixed[k - count].frame.turn, fixed[k - count].form.center)
+      let g = got[k], arm = turn * center
+      out[i] = MachinePush(push: g.push, twist: g.twist + simd_cross(arm, g.push), held: g.held, bound: g.bound + simd_cross(arm, g.held))
+    }
+    return out
+  }
+  /// Whether anything goes on here, or can push the vehicle.
+  var isBusy: Bool { count > 0 || fixed.contains(where: \.moves) }
 
   static func thing(_ s: MachineLoose) throws -> Thing {
     guard s.mass > 0, s.mass.isFinite, s.grip >= 0, (0...1).contains(s.bounce) else { throw MachineError("\(s.name) needs a mass, a grip of zero or more and a bounce of 0 to 1.") }
@@ -201,6 +264,8 @@ final class LooseSolver {
   /// Finds out what is near what, and how far everything may go until this is asked again.
   private func look() {
     stale = false
+    // Those that others lead begin at 0.
+    let begins = clock == 0, deep = isLed && !begins ? pairs.filter { $0.rest < 0 } : []
     pairs.removeAll(keepingCapacity: true)
     let body = vehicle[0], fast = simd_length(body.flow) + simd_length(body.spin) * 2.5, up = ground.up
     reachVehicle = fast * span * 1.2 + 0.01
@@ -212,12 +277,19 @@ final class LooseSolver {
       for j in 0..<i where (awake || !sleeps(j)) && simd_distance(frames[j].origin, x) < r + things[j].radius + reach[j] { pairs.append(Pair(one: i, two: .thing(j))) }
       guard awake else { continue }
       if simd_dot(x, up) - ground.level < r { pairs.append(Pair(one: i, two: .level)) }
-      for k in 0..<ground.fixed where !ground.pieces[k].gone {
+      func meet(_ k: Int) {
         let p = ground.pieces[k], c = p.turn.transpose * (x - p.move), wide = r + 0.05
         if all(c - wide .<= p.tree.upper), all(c + wide .>= p.tree.lower) { pairs.append(Pair(one: i, two: .piece(k))) }
       }
+      for k in 0..<ground.fixed where !ground.pieces[k].gone { meet(k) }
+      for k in fixed.indices { meet(ground.fixed + count + k) }
     }
-    for k in pairs.indices { compare(k) }
+    for k in pairs.indices {
+      compare(k)
+      guard isLed else { continue }
+      if case .hull = pairs[k].two { continue }
+      pairs[k].rest = begins ? min(0, touches.reduce(0) { min($0, $1.gap) }) : deep.first { $0.one == pairs[k].one && $0.two == pairs[k].two }?.rest ?? 0
+    }
     count(pairs)
   }
   private func count(_ pairs: [Pair]) {
@@ -270,7 +342,7 @@ final class LooseSolver {
     let ease = min(1, 2 / Double(max(1, most)))
     for c in pairs[k].contacts {
       let n = b.turn * c.normal, xb = b.origin + b.turn * c.two, xa = ball ? a.origin - n * things[i].radius : a.origin + a.turn * c.one
-      let gap = simd_dot(xa - xb, n)
+      let gap = simd_dot(xa - xb, n) - pairs[k].rest
       guard gap < 1e-3 else { continue }
       let v = a.speed(xa) - b.speed(xb), closing = simd_dot(v, n), slides = v - n * closing, fast = simd_length(slides)
       if fast + abs(closing) > 2 * Self.calm {
@@ -288,22 +360,53 @@ final class LooseSolver {
       if ball {
         // What it rolls on gives.
         let w = simd_length(a.spin)
-        if w > 1e-9 { torque[i] -= a.spin * (min(0.01 * size * things[i].radius, 0.3 * things[i].inertia[0][0] * w / h) / w) }
+        if w > 1e-9 {
+          let slows = a.spin * (min(0.01 * size * things[i].radius, 0.3 * things[i].inertia[0][0] * w / h) / w)
+          torque[i] -= slows
+          if isLed { got[i].bound -= slows * h }
+        }
       }
       switch other {
       case .thing(let j):
         force[j] -= f
         torque[j] -= simd_cross(xb - b.origin, f)
+        if isLed {
+          bear(i, f * h, at: xa)
+          bear(j, -f * h, at: xb)
+        }
       case .hull:
         push -= f
         moment -= simd_cross(xb - vehicle[0].origin, f)
-      case .level, .piece: break
+        if isLed { give(i, f * h, at: xa) }
+      case .level, .piece:
+        if isLed { bear(i, f * h, at: xa) }
       }
     }
   }
-  /// What a wheel does to one of them.
-  func pushed(_ i: Int, _ f: V3, at x: V3) {
+  /// N·s that one of them got from the vehicle.
+  private func give(_ k: Int, _ push: V3, at x: V3) {
+    got[k].push += push
+    got[k].twist += simd_cross(x - (k < count ? frames[k] : fixed[k - count].frame).origin, push)
+  }
+  /// N·s that one of them got from the ground or from another one.
+  private func bear(_ k: Int, _ push: V3, at x: V3) {
+    got[k].held += push
+    got[k].bound += simd_cross(x - frames[k].origin, push)
+  }
+  /// What a wheel, whose tread goes at `speed` there, does to one of them in a step of `h`.
+  func pushed(_ i: Int, _ f: V3, at x: V3, speed: V3, _ h: Double) {
     guard !frozen else { return }
+    var f = f
+    if isLed {
+      if i < count {
+        // Something light that a tread catches by its side gets away no faster from it than this.
+        let size = simd_length(f), n = f / max(1e-12, size), a = frames[i], lever = a.turn.transpose * simd_cross(x - a.origin, n)
+        let bears = max(0, simd_dot(speed - a.speed(x), n) + Self.away) / (h * (1 / things[i].mass + simd_dot(lever, things[i].light * lever)))
+        if size > bears { f *= bears / size }
+      }
+      give(i, f * h, at: x)
+    }
+    guard i < count else { return }
     force[i] += f
     torque[i] += simd_cross(x - frames[i].origin, f)
     if simd_length_squared(f) > 1e-6 { wake(i) }
@@ -311,6 +414,11 @@ final class LooseSolver {
   /// Moves them on.
   func advance(_ h: Double) {
     guard !frozen else { return }
+    for k in fixed.indices where fixed[k].moves {
+      let f = fixed[k].frame, x = f.origin + f.flow * h, angle = simd_length(f.spin) * h
+      fixed[k].frame = Frame(origin: x, turn: angle > 0 ? M3(simd_quatd(angle: angle, axis: simd_normalize(f.spin))) * f.turn : f.turn, flow: f.flow, spin: f.spin, pivot: x)
+      ground.put(count + k, fixed[k].frame)
+    }
     let time = clock
     clock = time + h
     for i in 0..<count {
@@ -368,7 +476,7 @@ final class LooseSolver {
     touches.removeAll(keepingCapacity: true)
     var gap: Double
     let one = things[i], up = ground.up
-    var grip = one.grip, calm = one.calm, bounce = one.bounce
+    var grip = one.grip, calm = one.calm, bounce = one.bounce, eases = !isLed
     switch pairs[k].two {
     case .level:
       let height = simd_dot(move, up) - ground.level
@@ -386,7 +494,7 @@ final class LooseSolver {
       thin(from: 0)
     case .piece(let p):
       grip *= ground.pieces[p].grip
-      gap = mesh(ground.pieces[p].tree, across[p], one, turn, move)
+      gap = mesh(ground.pieces[p].tree, p < ground.fixed ? across[p] : fixed[p - ground.fixed - count].form.across, one, turn, move)
     case .thing(let j):
       let two = things[j]
       grip = (grip * two.grip).squareRoot()
@@ -409,6 +517,8 @@ final class LooseSolver {
         if gap < Self.ahead { touches.append(Touch(one: move - n * one.radius, two: n * two.radius, normal: n, gap: gap)) }
       }
     case .hull(let h):
+      // Of what a tread has rolled over a wheel's side is not to make more than it is: that comes out slowly.
+      eases = true
       gap = one.hull.map { solid($0, turn, move, hulls[h]) } ?? ball(one.radius, move, hulls[h])
       if let axle = solids[h].axle { touches.removeAll { abs(simd_dot($0.normal, axle)) < 0.7 } }
     }
@@ -423,7 +533,7 @@ final class LooseSolver {
     case .hull: other = (1 / bulk.mass, vehicle[0].turn * bulk.light * vehicle[0].turn.transpose, vehicle[0].origin + vehicle[0].turn * bulk.center)
     default: break
     }
-    let soft = (Self.gentle + 10 * bounce) * 2 * calm / Self.stiff
+    let stiff = isLed ? Self.stiffer : Self.stiff, soft = eases ? (Self.gentle + 10 * bounce) * 2 * calm / stiff : .infinity
     for t in touches {
       let n = b.turn * t.normal, x = b.origin + b.turn * ((t.one + t.two) / 2), ra = x - a.origin, rb = x - other.2
       /// The mass that a push at this place along `d` has to move.
@@ -433,7 +543,7 @@ final class LooseSolver {
       }
       let m = mass(n), side = simd_normalize(abs(n.x) < 0.7 ? simd_cross(n, V3(1, 0, 0)) : simd_cross(n, V3(0, 1, 0)))
       pairs[k].contacts.append(Contact(
-        one: away * (t.one - move), two: t.two, normal: t.normal, rate: Self.stiff * Self.stiff * m * part, calm: 2 * calm * Self.stiff * m * part, soft: soft,
+        one: away * (t.one - move), two: t.two, normal: t.normal, rate: stiff * stiff * m * part, calm: 2 * calm * stiff * m * part, soft: soft,
         hold: 0.35 * min(mass(side), mass(simd_cross(n, side))) * part, grip: grip))
     }
   }
@@ -713,7 +823,7 @@ final class LooseSolver {
   private static func off(_ p: V3, _ s: (V3, V3)) -> Double { simd_length_squared(simd_cross(p - s.0, simd_normalize(s.1 - s.0))) }
 
   /// The normal on the other side of each edge. Past the rim of a sheet, and over a dent, there is none: then an edge has only its own.
-  private static func neighbours(_ tree: MeshTree) -> [(V3, V3, V3)] {
+  static func neighbours(_ tree: MeshTree) -> [(V3, V3, V3)] {
     struct Rim: Hashable { let a, b: SIMD3<Int64> }
     let size = max(1e-6, simd_reduce_max(tree.upper - tree.lower)), grid = 1e7 / size
     func key(_ p: V3) -> SIMD3<Int64> {
@@ -736,4 +846,9 @@ final class LooseSolver {
       return (over(t.a, t.b), over(t.b, t.c), over(t.c, t.a))
     }
   }
+}
+
+extension simd_quatf {
+  /// As exact as it is, and one long.
+  var double: simd_quatd { simd_normalize(simd_quatd(ix: Double(imag.x), iy: Double(imag.y), iz: Double(imag.z), r: Double(real))) }
 }

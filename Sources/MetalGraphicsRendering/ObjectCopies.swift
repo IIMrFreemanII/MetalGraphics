@@ -13,12 +13,34 @@ public struct ObjectCopies: Codable, Equatable, Sendable {
   public let places: CopyPlaces
   /// Another one for every other set of places.
   let id: UUID
+  /// While something moves them: where they were put, and another number each time that they are somewhere else. Never saved.
+  private let rest: CopyPlaces?
+  let moves: UUID?
 
   private enum Key: String, CodingKey { case of, places }
 
   public init(of: UUID, places: CopyPlaces) {
-    (self.of, self.places, id) = (of, places, UUID())
+    (self.of, self.places, id, rest, moves) = (of, places, UUID(), nil, nil)
   }
+  private init(_ copies: ObjectCopies, _ places: CopyPlaces, moves: UUID?) {
+    (of, id, self.places, rest, self.moves) = (copies.of, copies.id, places, moves == nil ? nil : copies.rest ?? copies.places, moves)
+  }
+  /// The same copies somewhere else for now, as when they fall: a renderer keeps all that it made of them, and only looks anew at where they are. As many places as there are copies.
+  public func moved(to places: CopyPlaces) -> ObjectCopies {
+    precondition(places.count == self.places.count)
+    return ObjectCopies(self, places, moves: UUID())
+  }
+  /// Whether these are the same copies, though maybe somewhere else.
+  public func isSame(as other: ObjectCopies) -> Bool { id == other.id }
+  /// The same copies on their way from here to where `there` has them a moment later.
+  func toward(_ there: ObjectCopies, _ part: Float) -> ObjectCopies { self == there || there.places.count != places.count ? self : moved(to: places.toward(there.places, part)) }
+  /// Whether something has moved them from where they were put.
+  public var isMoved: Bool { moves != nil }
+  /// They where they were put.
+  public var atRest: ObjectCopies { rest.map { ObjectCopies(self, $0, moves: nil) } ?? self }
+  /// From now on they are where something has moved them to.
+  public var settled: ObjectCopies { isMoved ? ObjectCopies(of: of, places: places) : self }
+
   public init(from decoder: any Decoder) throws {
     let c = try decoder.container(keyedBy: Key.self)
     self.init(of: try c.decode(UUID.self, forKey: .of), places: try c.decode(CopyPlaces.self, forKey: .places))
@@ -26,9 +48,9 @@ public struct ObjectCopies: Codable, Equatable, Sendable {
   public func encode(to encoder: any Encoder) throws {
     var c = encoder.container(keyedBy: Key.self)
     try c.encode(of, forKey: .of)
-    try c.encode(places, forKey: .places)
+    try c.encode(rest ?? places, forKey: .places)
   }
-  public static func == (a: Self, b: Self) -> Bool { a.of == b.of && (a.id == b.id || a.places == b.places) }
+  public static func == (a: Self, b: Self) -> Bool { a.of == b.of && (a.id == b.id && a.moves == b.moves || a.places == b.places) }
 }
 
 /// What operations have put on an object many times, for a renderer that keeps what is copied once.
@@ -161,6 +183,7 @@ extension RenderScene {
       }
     }
     objects[index].bakeOperations()
+    objects[index].clip?.forgetCopies()
     objects.insert(contentsOf: made, at: index + 1)
     return made.map(\.id)
   }
@@ -349,7 +372,8 @@ struct CopyBuilder {
     hash.add(thing.id)
     var made = [CopyPiece(object: object, chain: [thing.id], isPart: false, hash: hash,
                           space: [.matrix(simd_float4x4(diagonal: SIMD4(thing.transform.scale, 1)))] + (thing.mesh?.copies.map { [.copies($0)] } ?? []))]
-    for (number, copies) in thing.copies.enumerated() where !copies.places.isEmpty && !path.contains(copies.of) {
+    // What stands on it goes with each copy as it was put there, wherever it may have fallen from the thing itself.
+    for (number, copies) in thing.copies.lazy.map(\.atRest).enumerated() where !copies.places.isEmpty && !path.contains(copies.of) {
       for var piece in pieces(of: copies.of, path.union([copies.of])) {
         var object = CopyMeshes.shared.frozen(piece.object)
         guard let placed = CopyMeshes.shared.placed(copies, object, 0..<copies.places.count) else { continue }
@@ -375,8 +399,8 @@ private final class CopyMeshes: Sendable {
   private enum Key: Hashable {
     /// A mesh or a shape with the scale in its points.
     case scaled(UUID?, SceneShape, SIMD3<Float>)
-    /// Some places of a set, of a mesh that stands so.
-    case placed(UUID, UUID, SIMD3<Float>, SIMD3<Float>, Range<Int>)
+    /// Some places of a set, of a mesh that stands so. Then the same while they are moved.
+    case placed(UUID, UUID, SIMD3<Float>, SIMD3<Float>, Range<Int>), moved(UUID, UUID, SIMD3<Float>, SIMD3<Float>, Range<Int>)
     /// A part as its joints bend it.
     case frozen(UUID, UUID)
     /// The box around one copy of a set.
@@ -465,15 +489,22 @@ private final class CopyMeshes: Sendable {
   func placed(_ copies: ObjectCopies, _ object: SceneObject, _ shown: Range<Int>) -> SceneMesh? {
     guard let mesh = scaled(object) else { return nil }
     let transform = object.transform
-    return entry(.placed(copies.id, mesh.id, transform.position, transform.rotation, shown)) {
-      var places = copies.places
+    func all(_ places: CopyPlaces) -> CopyPlaces {
+      var places = places
       if shown.upperBound < places.count { places = places.split(at: shown.upperBound).first }
       if shown.lowerBound > 0 { places = places.split(at: shown.lowerBound).rest }
       if transform.position != .zero || transform.rotation != .zero {
         places = places.with(CopyPlaces(positions: [transform.position], turns: [transform.turn.vector]))
       }
       if let own = mesh.copies?.places { places = places.with(own) }
-      return Entry(mesh: SceneMesh(mesh, copies: .placed(places)))
+      return places
+    }
+    let still = entry(.placed(copies.id, mesh.id, transform.position, transform.rotation, shown)) {
+      Entry(mesh: SceneMesh(mesh, copies: .placed(all(copies.atRest.places))))
+    }?.mesh
+    guard let still, let moves = copies.moves else { return still }
+    return entry(.moved(copies.id, mesh.id, transform.position, transform.rotation, shown), fits: { $0.mesh?.moves == moves && $0.mesh?.id == still.id }) {
+      Entry(mesh: SceneMesh(still, movedTo: all(copies.places), moves))
     }?.mesh
   }
 

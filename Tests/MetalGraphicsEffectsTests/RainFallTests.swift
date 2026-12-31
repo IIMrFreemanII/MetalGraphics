@@ -82,6 +82,53 @@ final class RainFallTests: XCTestCase {
     }
   }
 
+  /// The pieces of a wall and strewn stones, thousands of them: at each place it is as high as the highest one that a line from above meets there.
+  func testManyBoxesAtOnce() throws {
+    var some = Dice(5), halves = [SIMD3<Float>](), middles = [SIMD4<Float>](), turns = [SIMD4<Float>]()
+    func any(_ range: ClosedRange<Float>) -> Float { Float.random(in: range, using: &some) }
+    for k in 0..<300 {
+      halves.append([any(0.02...0.5), any(0.02...0.3), any(0.02...0.4)])
+      // Some lie beyond the edge, and every fourth one is straight.
+      middles.append([any(-5...5), any(0.2...2), any(-5...5), 1])
+      turns.append(k % 4 == 0 ? [0, 0, 0, 1] : simd_quatf(angle: any(0...6), axis: normalize([any(-1...1), any(-1...1), any(-1...1)])).vector)
+    }
+    let empty = try TopMap(middle: .zero, size: [8, 8], cell: 0.2, ground: 0)
+    var all = empty
+    all.cover(boxes: halves, middles, turns)
+    let back = turns.map { simd_quatf(vector: $0).inverse }, downs = back.map { $0.act([0, -1, 0]) }
+    var other = 0
+    for z in 0..<Int(all.count.y) {
+      for x in 0..<Int(all.count.x) {
+        let at = all.origin + (SIMD2(Float(x), Float(z)) + 0.5) * all.cell, from = SIMD3<Float>(at.x, 5, at.y)
+        var top: Float = 0
+        for i in halves.indices {
+          let p = back[i].act(from - SIMD3(middles[i].x, middles[i].y, middles[i].z)), way = downs[i], a = (-halves[i] - p) / way, b = (halves[i] - p) / way
+          let enters = simd_min(a, b).max(), leaves = simd_max(a, b).min()
+          if enters <= leaves { top = max(top, 5 - enters) }
+        }
+        if abs(top - all.heights[x + Int(all.count.x) * z]) > 1e-3 { other += 1 }
+      }
+    }
+    XCTAssertGreaterThan(all.heights.count { $0 > 0 }, 800)
+    // Only a line that just grazes an edge can be on either side of it.
+    print("MEASURED \(other) of \(all.heights.count) cells differ")
+    XCTAssertLessThanOrEqual(other, 2)
+    var none = empty
+    none.cover(boxes: [], [], [])
+    XCTAssertEqual(none, empty)
+    // As many as a scene can have, small ones.
+    let n = 65_536, small = [SIMD3<Float>](repeating: [0.1, 0.06, 0.08], count: n), places = (0..<n).map { SIMD4<Float>(Float($0 % 256) / 32 - 4, 0.1, Float($0 / 256) / 32 - 4, 1) }
+    let turned = (0..<n).map { simd_quatf(angle: Float($0), axis: [0.6, 0, 0.8]).vector }
+    var best = Double.infinity
+    for _ in 0..<3 {
+      var map = empty
+      let start = Date()
+      map.cover(boxes: small, places, turned)
+      best = min(best, Date().timeIntervalSince(start))
+    }
+    print("MEASURED \(n) boxes in \(best * 1000) ms")
+  }
+
   func testARoofKeepsTheRainOff() throws {
     var tops = try TopMap(middle: .zero, size: [12, 12], cell: 0.05, ground: 0)
     tops.cover(AirObstacle(shape: .box(half: [1, 0.05, 1]), position: [0, 2, 0]))
@@ -236,5 +283,18 @@ final class RainFallTests: XCTestCase {
     #if !METAL_STAND_IN  // The limit is an M4 Max's; a rented machine's processor took 30 ms.
     XCTAssertLessThan(best, 0.004)
     #endif
+  }
+}
+
+/// The same numbers every time.
+private struct Dice: RandomNumberGenerator {
+  var state: UInt64
+  init(_ seed: UInt64) { state = seed }
+  mutating func next() -> UInt64 {
+    state &+= 0x9E37_79B9_7F4A_7C15
+    var z = state
+    z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+    z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+    return z ^ (z >> 31)
   }
 }

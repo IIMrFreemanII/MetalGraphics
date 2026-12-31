@@ -33,7 +33,11 @@ final class WaterBodiesTests: XCTestCase {
   func testTheyDoAmongManyBodies() throws { try floatAndSink { try BodyWorld($0, duration: 1200) } }
   private func floatAndSink(_ make: ([RigidBody]) throws -> any SolidWorld) throws {
     let crates = [crate(500, [-0.5, 0.55, 0]), crate(2000, [0.5, 0.6, 0.1]), crate(300, [0.5, 1.1, 0.1], half: SIMD3(repeating: 0.1), spin: [0.5, 0, 1])]
-    let world = try make(crates + [floorBody]), water = try track([2, 1.2, 1.2], 0.04, depth: 0.5, crates)
+    // The sides of the tank, or the light one may drift out of it.
+    let sides = [(SIMD3<Float>(1.1, 1, 0), SIMD3<Float>(0.1, 1, 0.8)), ([-1.1, 1, 0], [0.1, 1, 0.8]), ([0, 1, 0.7], [1, 1, 0.1]), ([0, 1, -0.7], [1, 1, 0.1])].map { at, half in
+      RigidBody(shape: .box(half: half), position: at, settings: .init(mass: 0))
+    }
+    let world = try make(crates + [floorBody] + sides), water = try track([2, 1.2, 1.2], 0.04, depth: 0.5, crates)
     let floats = WaterFloats(world, crates.enumerated().map { ($0, shape($1)) } + [(3, .sphere(radius: 1))], name: [1])
     let still: WaterTrack.Input = { _ in WaterInput() }
     try water.go(to: 960, floats: floats, input: still)

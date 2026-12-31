@@ -27,6 +27,10 @@ struct BodyReference {
     var bounce: Float, total: Float = 0
     var normal: R4
     var points: [Point]
+    /// How its points go along (`goesOf` in Bodies.h), how hard a round one rolls in metres, and what held it back.
+    var goes = 0, rolling: Float = 0, twist = R3.zero
+    /// How much stiffer all points of its pair would be than four, in thirds of a doubling (`bounced` in Bodies.h).
+    var stiffer = 0
   }
   /// The last colour, of rows that found none, and no colour yet.
   static let last = 31, pale = 63
@@ -35,7 +39,8 @@ struct BodyReference {
   let input: BodyInput
   let pull: R4
   private let steps: Int
-  private let soft, loose: R4
+  /// How contacts and joints give way: `soft[k]` when all points of a pair would be stiffer than four by k thirds of a doubling (`softened` in Bodies.h).
+  private let soft: [R4], loose: R4
 
   /// As in a slice: four rows of `count` numbers each (place and 1 over the mass, turn, speed with friction, spin with bounce).
   private(set) var state: [R4]
@@ -56,7 +61,7 @@ struct BodyReference {
       let turns = 2 * .pi * hertz, a = 2 * damping + h * turns, b = h * turns * a, c = 1 / (1 + b)
       return R4(turns / a, b * c, c, 3)
     }
-    (pull, self.soft, loose) = (R4(gravity, h), soft(0.25 / h, 2), soft(0.125 / h, 2))
+    (pull, self.soft, loose) = (R4(gravity, h), (0..<16).map { soft(0.25 / h * exp2(-Float($0) / 6), 2) }, soft(0.125 / h, 2))
     pulls = Array(repeating: .zero, count: input.joints.count / 3)
   }
 
@@ -66,12 +71,13 @@ struct BodyReference {
   func position(_ body: Int) -> R3 { state[body].three }
   func rotation(_ body: Int) -> simd_quatf { simd_quatf(vector: state[input.count + body]) }
 
-  /// One tick, with the pushes of `input.pushes` for it. When a group breaks in it, the tick is done again from where it began with that group let go, as `BodyWorld.mend` has it done.
-  mutating func tick() {
+  /// One tick, with the pushes of `input.pushes` for it, and the ways of those that move by themselves. When a group breaks in it, the tick is done again from where it began with that group
+  /// let go, as `BodyWorld.mend` has it done.
+  mutating func tick(_ leads: [BodyLead] = []) {
     var frees = Set<Int>()
     while true {
       var next = self
-      let breaking = next.run(frees)
+      let breaking = next.run(frees, leads)
       if breaking.isEmpty {
         self = next
         ticks += 1
@@ -83,18 +89,19 @@ struct BodyReference {
   }
 
   /// The groups that would no longer hold after it.
-  private mutating func run(_ frees: Set<Int>) -> [Int] {
+  private mutating func run(_ frees: Set<Int>, _ leads: [BodyLead]) -> [Int] {
     let n = input.count, first = input.first, before = state
     var hits = [UInt32](repeating: 0, count: n - first), given = [R4](repeating: .zero, count: 2 * n)
     free(frees)
     push(&hits, &given)
-    let pairs = found(), lastRows = rows, lastPlaces = places
+    lead(leads, 0, before)
+    let pairs = found(!leads.isEmpty), lastRows = rows, lastPlaces = places
     (rows, places, numbers) = ([], [:], Numbers(pairs: pairs.count))
     var fresh = [(row: Int, rank: UInt32)](), used = [UInt32](repeating: 0, count: n)
     for (i, j) in pairs { meet(i, j, lastRows, lastPlaces, &fresh, &used) }
     numbers.rows = rows.count
     let order = colour(fresh, &used)
-    solve(order, before, given)
+    solve(order, before, given, leads)
     follow()
     for row in rows { for body in [row.a, row.b] where body >= first { hits[body - first] &+= Self.hit(row.total, input.dims[2 * n + body]) } }
     return (first..<n).filter { state[$0].w > 0 && hits[$0 - first] > 65536 }.map { $0 - first }
@@ -107,6 +114,23 @@ struct BodyReference {
     let n = input.count, first = input.first
     for i in 0..<n {
       if i >= first { if frees.contains(i - first) { state[i].w = 0 } } else if state[i].w < 0 && frees.contains(Int(input.dims[2 * n + i].w) - first) { state[i].w = -state[i].w }
+    }
+  }
+  /// What moves by itself takes on its speed before the first small step (0), and after each it is as far as it has come by then: after the last exactly where it has to be.
+  private mutating func lead(_ leads: [BodyLead], _ step: Int, _ before: [R4]) {
+    let n = input.count
+    for l in leads {
+      let i = Int(l.place.w.bitPattern)
+      if step == 0 {
+        state[2 * n + i].three = l.speed.three
+        state[3 * n + i].three = l.spin.three
+      } else if step < steps {
+        state[i].three = before[i].three + (Float(step) * pull.w) * l.speed.three
+        state[n + i] = Self.turned(state[n + i], pull.w * l.spin.three)
+      } else {
+        state[i].three = l.place.three
+        state[n + i] = dot(l.turn, before[n + i]) < 0 ? -l.turn : l.turn
+      }
     }
   }
   /// What pushes from outside: with all of it for the search, and in `given` how much faster each body goes by it and the N·m·s that turn it, of which each small step takes its share.
@@ -138,7 +162,7 @@ struct BodyReference {
   // MARK: what may touch
 
   /// Each pair once: the body on the lower level of the grid comes first, on the same level the one with the lower number.
-  private func found() -> [(Int, Int)] {
+  private func found(_ leads: Bool) -> [(Int, Int)] {
     let n = input.count, dt = BodySolver.tick
     var bounds = [(p: R3, h: R3, move: R3, level: Int)?](repeating: nil, count: n)
     for i in 0..<n {
@@ -153,6 +177,10 @@ struct BodyReference {
       if state[c].w != 0 {
         let spin = state[3 * n + c].three
         move = (state[2 * n + c].three + pull.three * dt + cross(spin, state[i].three - state[c].three)) * dt
+        if kind != 1 { h = simd_min(h + simd_length(spin) * reach * dt, R3(repeating: reach)) }
+      } else if leads {
+        let spin = state[3 * n + c].three
+        move = (state[2 * n + c].three + cross(spin, state[i].three - state[c].three)) * dt
         if kind != 1 { h = simd_min(h + simd_length(spin) * reach * dt, R3(repeating: reach)) }
       }
       h += BodySolver.near + 0.5 * simd_abs(move)
@@ -225,7 +253,7 @@ struct BodyReference {
 
   // MARK: small steps
 
-  private mutating func solve(_ order: [Int], _ before: [R4], _ given: [R4]) {
+  private mutating func solve(_ order: [Int], _ before: [R4], _ given: [R4], _ leads: [BodyLead]) {
     var base = [R4](repeating: .zero, count: 2 * input.count)
     for step in 0..<steps {
       pullAll(step > 0, &base, given)
@@ -234,6 +262,7 @@ struct BodyReference {
       joints(.apart, &base)
       press(order, .apart, before)
       drift(&base)
+      lead(leads, step + 1, before)
       joints(.rest, &base, telling: step == steps - 1)
       press(order, .rest, before)
     }
@@ -276,10 +305,11 @@ struct BodyReference {
     for at in order {
       var row = rows[at]
       if how == .bounce && row.bounce == 0 { continue }
-      let i = row.a, j = row.b, N = row.normal, u = N.three
+      let i = row.a, j = row.b, N = row.normal, u = N.three, soft = soft[row.stiffer]
       var a = mover(i), b = mover(j)
       if how == .again {
         for p in row.points { Self.push(&a, &b, p.ra.three, p.rb.three, p.push.three + p.push.w * u) }
+        if row.goes > 1 { Self.twist(&a, &b, row.twist) }
       } else if how == .bounce {
         var sum: Float = 0
         for (k, p) in row.points.enumerated() {
@@ -291,14 +321,23 @@ struct BodyReference {
         }
         rows[at].total = row.total + sum
       } else {
-        let h = pull.w, da = Self.between(state[n + i], before[n + i]), db = Self.between(state[n + j], before[n + j])
+        let h = pull.w, ahead = how == .apart ? 0.5 * h : 0, da = Self.between(state[n + i], before[n + i]), db = Self.between(state[n + j], before[n + j])
         let ma = state[i].three - before[i].three, mb = state[j].three - before[j].three
-        // Each point moves the others: when that is much it goes over them once more.
-        for _ in 0..<2 {
-          var most: Float = 0, changed: Float = 0
+        // How the points go along is seen as it begins.
+        let spins = row.goes == 1 ? ahead * a.w : .zero, slips = state[i].three - state[j].three + ahead * (a.v - b.v)
+        // Each point moves the others: when that is much it goes over them once more, and when something comes down fast until it is even.
+        for round in 0..<(row.goes > 0 ? 16 : 2) {
+          var most: Float = 0, changed: Float = 0, all: Float = 0
           for k in row.points.indices {
-            let x = row.points[k].ra, f = row.points[k].push, ra = x.three, rb = row.points[k].rb.three
-            let gap = x.w + dot(u, (ma + Self.turn(da, ra) - ra) - (mb + Self.turn(db, rb) - rb))
+            let x = row.points[k].ra, f = row.points[k].push
+            var ra = x.three, rb = row.points[k].rb.three
+            let ta = row.goes > 1 ? ra : Self.turn(da, ra), tb = row.goes > 2 ? rb : Self.turn(db, rb)
+            let gap = x.w + dot(u, (ma + ta - ra) - (mb + tb - rb))
+            if row.goes > 0 {
+              // It pushes where the point is by the middle of the step.
+              ra = ta + cross(spins, ta)
+              if row.goes < 3 { rb = slips + ra }
+            }
             var back: Float = 0, share: Float = 1, keep: Float = 0
             if gap > 0 { back = gap / h } else if how == .apart { back = max(soft.x * min(0, gap + 0.0002), -soft.w); share = soft.y; keep = soft.z }
             let to = max(0, f.w - share * (dot(u, Self.speedAt(a, b, ra, rb)) + back) / Self.gives(a, b, ra, rb, u) - keep * f.w)
@@ -310,17 +349,35 @@ struct BodyReference {
             along *= min(1, N.w * to / max(simd_length(along), 1e-10))
             Self.push(&a, &b, ra, rb, along - f.three)
             row.points[k].push = R4(along, to)
+            all += to
             most = max(most, max(to, f.w))
             changed = max(changed, max(abs(to - f.w), simd_length(along - f.three)))
           }
-          if changed <= 0.1 * most { break }
+          if row.goes > 1 {
+            let spin = a.w - b.w, d = Self.unit(spin, u)
+            var t = row.twist - spin / max(dot(d, a.turns * d + b.turns * d), 1e-10)
+            t *= min(1, row.rolling * all / max(simd_length(t), 1e-10))
+            Self.twist(&a, &b, t - row.twist)
+            row.twist = t
+          }
+          if round == 0 || row.goes == 0 ? changed <= 0.1 * most : changed * (a.m + b.m) <= 0.05 { break }
         }
         if how == .rest {
           for (k, p) in row.points.enumerated() where p.push.w > 0 { row.pushed |= 1 << k }
-          row.total += row.points.reduce(0) { $0 + $1.push.w }
+          let sum = row.points.reduce(0) { $0 + $1.push.w }
+          row.total += sum
+          if row.goes == 1 && row.points.count > 1 {
+            // What lies flat loses a little when it rocks.
+            var spin = a.w - b.w
+            spin -= u * dot(u, spin)
+            let d = Self.unit(spin, Self.beside(u)), e = cross(u, d), wide = row.points.map { dot($0.ra.three, e) }
+            let most = 0.5 * BodySolver.rocking * sum * (wide.max()! - wide.min()!)
+            Self.twist(&a, &b, -min(simd_length(spin) / max(dot(d, a.turns * d + b.turns * d), 1e-10), most) * d)
+          }
           rows[at] = row
         } else {
           rows[at].points = row.points
+          rows[at].twist = row.twist
         }
       }
       leave(a, i)

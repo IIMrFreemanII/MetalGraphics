@@ -63,11 +63,10 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
     at.reserveCapacity(count * inner.count)
     turned.reserveCapacity(count * inner.count)
     for i in positions.indices {
-      let p = positions[i], a = turns[i], u = SIMD3(a.x, a.y, a.z)
+      let p = positions[i], a = turns[i]
       for j in inner.positions.indices {
-        let b = inner.turns[j], v = SIMD3(b.x, b.y, b.z)
         at.append(p + Self.spun(a, inner.positions[j]))
-        turned.append(SIMD4(a.w * v + b.w * u + cross(u, v), a.w * b.w - dot(u, v)))
+        turned.append(Self.product(a, inner.turns[j]))
       }
     }
     return CopyPlaces(positions: at, turns: turned, names: called)
@@ -80,6 +79,53 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
     let called = names.isEmpty ? (n..<self.count).map { UInt32($0) } : Array(names[n...])
     return (CopyPlaces(positions: Array(positions[..<n]), turns: Array(turns[..<n]), names: names.isEmpty ? [] : Array(names[..<n])),
             CopyPlaces(positions: Array(positions[n...]), turns: Array(turns[n...]), names: called))
+  }
+
+  /// The same copies, each where the solid body that stands for it is: number i has its middle at the first three numbers of `middles[i]` and is turned by the quaternion `turns[i]`, both in the
+  /// world. `middle` is the body's in the thing that is copied, and `axes` is how the body is turned in it. They are seen from `place` and `turn`, where what they stand on is by then.
+  public func moved(to middles: [SIMD4<Float>], _ turns: [SIMD4<Float>], middle: SIMD3<Float>, axes: simd_quatf, from place: SIMD3<Float>, _ turn: simd_quatf) -> CopyPlaces {
+    precondition(middles.count == count && turns.count == count)
+    let undo = axes.inverse.vector, back = turn.inverse.vector
+    var at = [SIMD3<Float>](), turned = [SIMD4<Float>]()
+    at.reserveCapacity(count)
+    turned.reserveCapacity(count)
+    for i in positions.indices {
+      let size = length_squared(self.turns[i]), q = Self.product(turns[i], undo), m = middles[i]
+      at.append(Self.spun(back, SIMD3(m.x, m.y, m.z) - size * Self.spun(q, middle) - place))
+      turned.append(Self.product(back, q) * size.squareRoot())
+    }
+    return CopyPlaces(positions: at, turns: turned, names: names)
+  }
+
+  /// The same copies on their way from here to where `there` has them, of which `part` is behind them. They go straight and turn the shorter way round.
+  public func toward(_ there: CopyPlaces, _ part: Float) -> CopyPlaces {
+    precondition(there.count == count)
+    guard part > 0 else { return self }
+    var at = [SIMD3<Float>](), turned = [SIMD4<Float>]()
+    at.reserveCapacity(count)
+    turned.reserveCapacity(count)
+    for i in positions.indices {
+      let a = turns[i], b = dot(a, there.turns[i]) < 0 ? -there.turns[i] : there.turns[i], q = a + (b - a) * part
+      at.append(positions[i] + (there.positions[i] - positions[i]) * part)
+      turned.append(a == b ? a : q * (length(a) / max(length(q), 1e-20)))
+    }
+    return CopyPlaces(positions: at, turns: turned, names: names)
+  }
+
+  /// Whether no copy is farther than `most` metres from where `there` has it, nor turned by more than what moves a point one or two metres off as far.
+  public func isNear(_ there: CopyPlaces, _ most: Float) -> Bool {
+    guard there.count == count else { return false }
+    for i in positions.indices {
+      // A turn and the one with the other sign are the same.
+      guard distance(positions[i], there.positions[i]) <= most, min(distance(turns[i], there.turns[i]), distance(turns[i], -there.turns[i])) <= most else { return false }
+    }
+    return true
+  }
+
+  /// First `b`, then `a`.
+  static func product(_ a: SIMD4<Float>, _ b: SIMD4<Float>) -> SIMD4<Float> {
+    let u = SIMD3(a.x, a.y, a.z), v = SIMD3(b.x, b.y, b.z)
+    return SIMD4(a.w * v + b.w * u + cross(u, v), a.w * b.w - dot(u, v))
   }
 
   /// The box around the points under each of the matrices, added to `box`. Start from an empty box: low at infinity and high at minus infinity.
@@ -131,6 +177,14 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
     }
   }
 
+  /// The same into memory that has room for them.
+  public func write(owner: Float, to out: UnsafeMutablePointer<SIMD4<Float>>) {
+    for i in positions.indices {
+      out[2 * i] = SIMD4(positions[i], owner)
+      out[2 * i + 1] = turns[i]
+    }
+  }
+
   /// For rays: the transform of each copy, moved by `model`, as twelve numbers at the start of a record of `stride` bytes, and at `name`
   /// a number that grows by one from `first` on.
   public func write(_ model: simd_float4x4, to records: UnsafeMutableRawBufferPointer, stride: Int, name: Int, first: UInt32) {
@@ -145,6 +199,25 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
     }
   }
 
+  /// How far along `d` from `o` the ray first meets a copy, with a look at each: for copies that will be somewhere else before `CopyRays` pay off. `low` and `high` are the corners of the box around
+  /// the thing that is copied, and `meets` answers for the thing itself, with the ray in its own measure.
+  public func hit(_ o: SIMD3<Float>, _ d: SIMD3<Float>, _ low: SIMD3<Float>, _ high: SIMD3<Float>, _ meets: (SIMD3<Float>, SIMD3<Float>) -> Float?) -> Float? {
+    var nearest = Float.infinity
+    // Rounding must not let a ray slip past.
+    let room = simd_max(simd_abs(low), simd_abs(high)) * 1e-5
+    for i in positions.indices {
+      let (from, along) = seen(from: i, o, d), a = (low - room - from) / along, b = (high + room - from) / along
+      let into = simd_min(a, b).max(), out = simd_max(a, b).min()
+      if into <= out, out >= 0, into < nearest, let t = meets(from, along) { nearest = min(nearest, t) }
+    }
+    return nearest.isFinite ? nearest : nil
+  }
+  /// A ray in the measure of copy i.
+  func seen(from i: Int, _ o: SIMD3<Float>, _ d: SIMD3<Float>) -> (SIMD3<Float>, SIMD3<Float>) {
+    let q = turns[i], back = SIMD4(-q.x, -q.y, -q.z, q.w) / length_squared(q)
+    return (Self.spun(back, o - positions[i]), Self.spun(back, d))
+  }
+
   // MARK: Files
 
   /// In a coder's `userInfo`, leaves the names out of what is written, for what does not ask for them.
@@ -152,17 +225,20 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
   private enum Key: String, CodingKey { case count, data, names }
 
   /// Seven numbers for each copy, little-endian: written out they would take five times the room.
-  public init(from decoder: any Decoder) throws {
-    let c = try decoder.container(keyedBy: Key.self)
-    let count = try c.decode(Int.self, forKey: .count), data = try c.decode(Data.self, forKey: .data)
-    guard count >= 0, count <= data.count, data.count == 28 * count else {
-      throw DecodingError.dataCorruptedError(forKey: .data, in: c, debugDescription: "The places of the copies are damaged.")
+  public var data: Data {
+    var words = [UInt32]()
+    words.reserveCapacity(7 * count)
+    for i in positions.indices {
+      for k in 0..<3 { words.append(positions[i][k].bitPattern.littleEndian) }
+      for k in 0..<4 { words.append(turns[i][k].bitPattern.littleEndian) }
     }
-    (positions, turns, names) = ([], [], [])
-    if let called = try c.decodeIfPresent(Data.self, forKey: .names) {
-      guard called.count == 4 * count else { throw DecodingError.dataCorruptedError(forKey: .names, in: c, debugDescription: "The places of the copies are damaged.") }
-      called.withUnsafeBytes { raw in names = (0..<count).map { UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4 * $0, as: UInt32.self)) } }
-    }
+    return words.withUnsafeBytes { Data($0) }
+  }
+  /// From what `data` gave. Nil when that is damaged.
+  public init?(_ data: Data, names: [UInt32] = []) {
+    let count = data.count / 28
+    guard data.count == 28 * count, names.isEmpty || names.count == count else { return nil }
+    (positions, turns, self.names) = ([], [], names)
     positions.reserveCapacity(count)
     turns.reserveCapacity(count)
     data.withUnsafeBytes { raw in
@@ -172,19 +248,24 @@ public struct CopyPlaces: Codable, Equatable, Sendable {
         turns.append([value(i + 3), value(i + 4), value(i + 5), value(i + 6)])
       }
     }
-    guard isFinite else { throw DecodingError.dataCorruptedError(forKey: .data, in: c, debugDescription: "The places of the copies are damaged.") }
+    guard isFinite else { return nil }
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let c = try decoder.container(keyedBy: Key.self)
+    let count = try c.decode(Int.self, forKey: .count), data = try c.decode(Data.self, forKey: .data), called = try c.decodeIfPresent(Data.self, forKey: .names)
+    func damaged(_ key: Key) -> any Error { DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "The places of the copies are damaged.") }
+    guard count >= 0, count <= data.count, data.count == 28 * count else { throw damaged(.data) }
+    guard called.map({ $0.count == 4 * count }) ?? true else { throw damaged(.names) }
+    let names = called.map { $0.withUnsafeBytes { raw in (0..<count).map { UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4 * $0, as: UInt32.self)) } } } ?? []
+    guard let made = CopyPlaces(data, names: names) else { throw damaged(.data) }
+    self = made
   }
 
   public func encode(to encoder: any Encoder) throws {
-    var words = [UInt32]()
-    words.reserveCapacity(7 * count)
-    for i in positions.indices {
-      for k in 0..<3 { words.append(positions[i][k].bitPattern.littleEndian) }
-      for k in 0..<4 { words.append(turns[i][k].bitPattern.littleEndian) }
-    }
     var c = encoder.container(keyedBy: Key.self)
     try c.encode(count, forKey: .count)
-    try c.encode(words.withUnsafeBytes { Data($0) }, forKey: .data)
+    try c.encode(data, forKey: .data)
     if !names.isEmpty, encoder.userInfo[Self.leavesNamesOut] == nil { try c.encode(names.map(\.littleEndian).withUnsafeBytes { Data($0) }, forKey: .names) }
   }
 }
@@ -240,9 +321,8 @@ public final class CopyRays: Sendable {
     func visit(_ node: Int, _ from: Int, _ to: Int) {
       if 2 * node >= nodes.count {
         for i in from..<to {
-          let k = Int(order[i]), q = places.turns[k], size = length_squared(q)
-          let back = SIMD4(-q.x, -q.y, -q.z, q.w) / size
-          if let t = meets(CopyPlaces.spun(back, o - places.positions[k]), CopyPlaces.spun(back, d)) { nearest = min(nearest, t) }
+          let (from, along) = places.seen(from: Int(order[i]), o, d)
+          if let t = meets(from, along) { nearest = min(nearest, t) }
         }
         return
       }

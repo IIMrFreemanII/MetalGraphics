@@ -17,6 +17,24 @@ final class BodyWorldTests: XCTestCase {
       XCTAssertEqual(b.position.y, 0.1 + 0.2 * Float(k), accuracy: 0.01)
       XCTAssertLessThan(length(b.velocity), 0.01)
     }
+    let some = end.places(3..<6)
+    XCTAssertEqual(some.middles, end.bodies[3..<6].map { SIMD4($0.position, 1) })
+    XCTAssertEqual(some.turns, end.bodies[3..<6].map(\.rotation.vector))
+  }
+  /// Boxes that stand crooked on each other touch in eight points. A stack of them stops too, and stays as it is (docs/Physics.md ▸ What holds a stack still).
+  func testCrookedStacksStop() throws {
+    let cube = V(repeating: 0.1), brick = V(0.125, 0.0325, 0.06), tall = V(0.05, 0.15, 0.05)
+    for (name, half, many, turn) in [("cubes", cube, 3, Float(0.1)), ("cubes", cube, 3, 0.785), ("cubes", cube, 6, 0.1), ("cubes", cube, 8, 0.3), ("bricks", brick, 3, 0.1), ("bricks", brick, 8, 0.1), ("tall ones", tall, 4, 0.3)] {
+      let world = try self.world([Scenes.floor] + (0..<many).map { k in
+        Scenes.body(.box(half: half), [0.004 * Float(k % 3), half.y * Float(2 * k + 1), 0], 4, turned: simd_quatf(angle: turn * Float(k), axis: [0, 1, 0]))
+      }, duration: 1440)
+      let one = try world.evaluate(at: 1200), end = try world.evaluate(at: 1440)
+      for k in 1...many {
+        XCTAssertLessThan(length(end.bodies[k].velocity), 0.002, "\(many) \(name) turned by \(turn), \(k)")
+        XCTAssertLessThan(distance(one.bodies[k].position, end.bodies[k].position), 0.0005, "\(many) \(name) turned by \(turn), \(k)")
+        XCTAssertEqual(end.bodies[k].position.y, half.y * Float(2 * k - 1), accuracy: 0.0005 * Float(k), "\(many) \(name) turned by \(turn), \(k)")
+      }
+    }
   }
   func testHeavyOnLight() throws {
     let end = try world(Scenes.stack(10) { $0 == 9 ? 800 : 8 }, duration: 1200, steps: 8).evaluate(at: 1200)
@@ -121,7 +139,6 @@ final class BodyWorldTests: XCTestCase {
       XCTAssertEqual(heights.max()!, bounce * bounce, accuracy: 0.03, "\(bounce)")
     }
   }
-  /// A thing that is not even around turns as Euler says: around its middle axis it flips over, and loses nothing by it.
   /// What a push from outside does in one tick, an explosion say, goes where it pushes: a crate that is hit at an edge does not tip to the side of the corner that is solved first.
   func testAPushGoesStraight() throws {
     var bodies = [Scenes.floor]
@@ -147,18 +164,28 @@ final class BodyWorldTests: XCTestCase {
       XCTAssertEqual(end.position.y, 0.1, accuracy: 0.001, "\(degrees)°")
     }
   }
-  /// What does not bounce stays down when it has landed.
+  /// What does not bounce stays down when it has landed, and what comes down flat stays flat, however fast it is.
   func testNothingHops() throws {
-    for fall: Float in [0.05, 0.3, 1, 3] {
-      for tilt: Float in [0, 0.02] {
-        let box = Scenes.body(.box(half: V(repeating: 0.1)), [0, 0.1 + fall, 0], 8, turned: simd_quatf(angle: tilt, axis: normalize(V(1, 0, 0.3))))
-        let world = try self.world([Scenes.floor, box], duration: 240)
-        let heights = try (0...240).map { tick -> Float in try world.body(1, at: tick).position.y }
-        let down = heights.firstIndex { $0 < 0.101 }!
-        XCTAssertLessThan(heights[down...].max()!, 0.101, "from \(fall) m, turned by \(tilt)")
+    let shapes: [(String, RigidShape, Float)] = [("a cube", .box(half: V(repeating: 0.1)), 0.1), ("a brick", .box(half: [0.125, 0.0325, 0.06]), 0.0325), ("a tall box", .box(half: [0.05, 0.15, 0.05]), 0.15),
+                                                 ("a plate", .box(half: [0.4, 0.01, 0.3]), 0.01), ("a hull", .convex([-0.1, 0.1].flatMap { x in [-0.06, 0.06].flatMap { y in [-0.08, 0.08].map { V(x, y, $0) } } }), 0.06)]
+    for (name, shape, half) in shapes {
+      for fall: Float in [0.05, 0.3, 1, 3, 10] {
+        let world = try self.world([Scenes.floor, Scenes.body(shape, [0, half + fall, 0], 8)], duration: 300), all = try (0...300).map { try world.body(1, at: $0) }
+        let down = all.firstIndex { $0.position.y < half + 0.001 }!
+        XCTAssertLessThan(all[down...].map(\.position.y).max()!, half + 0.001, "\(name) from \(fall) m")
+        XCTAssertGreaterThan(all.map { $0.rotation.act([0, 1, 0]).y }.min()!, cos(0.003), "\(name) from \(fall) m")
       }
     }
+    // One that comes down on an edge rocks once more, but not farther than a stiff one does (Housner 1963): it falls over onto the other edge, and what is left of its speed lifts its middle by
+    // 0.0234 of the height that it fell from.
+    for fall: Float in [0.05, 0.3, 1] {
+      let box = Scenes.body(.box(half: V(repeating: 0.1)), [0, 0.1 + fall, 0], 8, turned: simd_quatf(angle: 0.02, axis: normalize(V(1, 0, 0.3))))
+      let world = try self.world([Scenes.floor, box], duration: 240), heights = try (0...240).map { try world.body(1, at: $0).position.y }
+      XCTAssertLessThan(heights[heights.firstIndex { $0 < 0.103 }!...].max()!, 0.103 + 0.0234 * fall, "from \(fall) m")
+      XCTAssertEqual(heights.last!, 0.1, accuracy: 0.001, "from \(fall) m")
+    }
   }
+  /// A thing that is not even around turns as Euler says: around its middle axis it flips over, and loses nothing by it.
   func testATurningPlateFlips() throws {
     let world = try world([Scenes.body(.box(half: [0.2, 0.05, 0.1]), .zero, 3) { $0.angular = [0.01, 0.01, 6] }], gravity: .zero)
     let inertia = V(3 / 3 * (0.0025 + 0.01), 3 / 3 * (0.04 + 0.01), 3 / 3 * (0.04 + 0.0025))

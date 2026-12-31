@@ -76,6 +76,10 @@ final class ChassisSolver {
   let outside: UnsafeMutablePointer<Double>
   /// What the machine it carries gives it. `MachineGroup` sets them.
   var outsideForce = V3.zero, outsideMoment = V3.zero, outsideSpin = V3.zero
+  /// What others do to it all through a tick, in the world: N, N·m about the middle of all that it weighs, and how much faster than by its speeds it gets on and turns, in m/s and 1/s.
+  var others: (force: V3, moment: V3, shift: V3, turn: V3)?
+  /// All that it weighs, where the middle of that is and how hard it is to turn about it, as it is drawn.
+  private(set) var whole = (mass: 0.0, center: V3.zero, inertia: M3(0))
   /// What stands on mounts in it, for how it sits at the start: its mass and where that is.
   var cargo: (mass: Double, center: V3)? { didSet { weigh() } }
   /// As they were given, and as a driver has them.
@@ -124,6 +128,9 @@ final class ChassisSolver {
   let ground: GroundPlan
   /// What lies about. Its state comes after the vehicle's own.
   let loose: LooseSolver
+  /// In place of that what is near the wheels in this tick, of the things that others lead.
+  private var near: LooseSolver?
+  private var lying: LooseSolver { near ?? loose }
   private let ownSize: Int
   /// The matrix: two rows for each corner, the rack's and the frame's six.
   private let m, r0, b0: Int
@@ -232,13 +239,7 @@ final class ChassisSolver {
     var solids = [(frame: Int, axle: V3?, points: [V3])]()
     if let w = model.world, !w.loose.isEmpty {
       for h in c.solids { solids.append((0, nil, h)) }
-      for (i, k) in corners.enumerated() {
-        let one = simd_normalize(simd_cross(k.axle, abs(k.axle.y) < 0.9 ? V3(0, 1, 0) : V3(1, 0, 0))), two = simd_cross(k.axle, one)
-        solids.append((i + 1, k.axle, (0..<32).map { j in
-          let a = Double(j / 2) * .pi / 8
-          return k.axle * (j % 2 == 0 ? k.tyre.crown : -k.tyre.crown) + (one * cos(a) + two * sin(a)) * (k.tyre.radius - 0.005)
-        }))
-      }
+      for (i, k) in corners.enumerated() { solids.append((i + 1, k.axle, Self.sides(k))) }
     }
     loose = try LooseSolver(model.world?.loose ?? [], bursts: model.world?.bursts ?? [], solids: solids, ground: ground, gravity: model.gravity)
     r0 = 2 * count
@@ -277,10 +278,41 @@ final class ChassisSolver {
     }
     weigh()
   }
+  /// The corners of both sides of a wheel.
+  private static func sides(_ k: CornerPlan) -> [V3] {
+    let one = simd_normalize(simd_cross(k.axle, abs(k.axle.y) < 0.9 ? V3(0, 1, 0) : V3(1, 0, 0))), two = simd_cross(k.axle, one)
+    return (0..<32).map { j in
+      let a = Double(j / 2) * .pi / 8
+      return k.axle * (j % 2 == 0 ? k.tyre.crown : -k.tyre.crown) + (one * cos(a) + two * sin(a)) * (k.tyre.radius - 0.005)
+    }
+  }
+  private lazy var sides = corners.enumerated().compactMap { i, k in (try? HullShape(Self.sides(k), name: "A wheel")).map { LooseSolver.Side(hull: $0, frame: i + 1, axle: k.axle) } }
+  /// Takes what is near its wheels in a tick, of the things that others lead, in place of what was there before. Its seconds are `pace` times as long as theirs.
+  func lay(_ things: [MachineNear], pace: Double) {
+    guard !things.isEmpty else {
+      if near != nil { ground.lay([]) }
+      near = nil
+      return
+    }
+    near = LooseSolver(near: things, pace: pace, sides: sides, in: loose)
+    near!.weigh(whole.mass, whole.center, whole.inertia)
+  }
+  /// What each of those got from its wheels since then, in its own seconds.
+  var given: [MachinePush] { near?.given ?? [] }
+  /// Where its wheels may touch something within so many seconds.
+  func reaches(_ seconds: Double) -> [MachineReach] {
+    pose()
+    let u = state + oU, q = facing, v = V3(u[b0], u[b0 + 1], u[b0 + 2]), w = V3(u[b0 + 3], u[b0 + 4], u[b0 + 5])
+    return (0..<count).map { i in
+      let k = corners[i], p = poses[i], hub = p.at + p.turn * k.hub, way = simd_length(v + simd_cross(w, hub)) * seconds
+      return MachineReach(place: at + q.act(hub), axle: simd_normalize(q.act(p.turn * k.axle)), radius: k.tyre.radius + way, half: k.tyre.crown + way)
+    }
+  }
   private func weigh() {
     let parts = [(baseMass, baseCenter)] + corners.map { ($0.mass, $0.linkage.pivot + $0.linkage.ball + $0.center) } + (cargo.map { [($0.mass, $0.center)] } ?? [])
     let all = parts.reduce(0) { $0 + $1.0 }, middle = parts.reduce(V3.zero) { $0 + $1.1 * $1.0 } / all
-    loose.weigh(all, middle, parts.reduce(baseInertia) { $0 + Self.point($1.1 - middle) * $1.0 })
+    whole = (all, middle, parts.reduce(baseInertia) { $0 + Self.point($1.1 - middle) * $1.0 })
+    loose.weigh(all, middle, whole.inertia)
   }
   // MARK: State
 
@@ -294,9 +326,9 @@ final class ChassisSolver {
   }
   /// Begins a tick of so many seconds.
   func begin(_ seconds: Double) {
-    guard loose.count > 0 else { return }
+    guard lying.count > 0 else { return }
     pose()
-    loose.begin(seconds)
+    lying.begin(seconds)
   }
   var time: Double { state[oTime] }
   /// The frame's speeds, along its own axes: moving, then turning.
@@ -457,7 +489,8 @@ final class ChassisSolver {
       state[oGround + i] = now + speed * h
     }
     move(h / 2)
-    if loose.count > 0 { loose.act(h, vehicle: solidFrame) }
+    let lying = lying
+    if lying.count > 0 { lying.act(h, vehicle: solidFrame) }
     assemble(h)
     factor()
     for i in 0..<m { x[i] = load[i] }
@@ -473,7 +506,7 @@ final class ChassisSolver {
       u[i] += h * x[i]
     }
     move(h / 2)
-    if loose.count > 0 { loose.advance(h) }
+    if lying.isBusy { lying.advance(h) }
     state[oTime] += h
     steps += 1
   }
@@ -484,6 +517,10 @@ final class ChassisSolver {
     let q = facing
     at += q.act(v) * h
     facing = simd_normalize(q * simd_quatd(ix: w.x, iy: w.y, iz: w.z, r: 1))
+    guard let others else { return }
+    let half = others.turn * (h / 2), middle = facing.act(whole.center)
+    facing = simd_normalize(simd_quatd(ix: half.x, iy: half.y, iz: half.z, r: 1) * facing)
+    at += others.shift * h + middle - facing.act(whole.center)
   }
 
   /// Where the frame is at the middle of a step and how it moves, or one of the wheels on its upright.
@@ -512,9 +549,15 @@ final class ChassisSolver {
       moment += wind.moment
     }
     var all = baseMass, middle = baseCenter * baseMass, about = baseInertia + Self.point(baseCenter) * baseMass
-    if h > 0, loose.count > 0 {
-      force += back * loose.push
-      moment += back * loose.moment
+    let lying = lying
+    if h > 0, lying.count > 0 {
+      force += back * lying.push
+      moment += back * lying.moment
+    }
+    if h > 0, let others {
+      let push = back * others.force
+      force += push
+      moment += back * others.moment + simd_cross(whole.center, push)
     }
     for f in spec.feelers {
       let outer = place + frame * f.outer
@@ -529,7 +572,7 @@ final class ChassisSolver {
         heard[1] += f.grip * hit.grip * size * simd_length(along) * h
       }
     }
-    if let heard { heard[0] += simd_length(loose.push) * h }
+    if let heard { heard[0] += (simd_length(lying.push) + (others.map { simd_length($0.force) } ?? 0)) * h }
     // The rack in its hands.
     if let r = rack {
       let hand = rackHold * (min(1, max(-1, acting[r.control])) * r.travel - s) - rackCalm * sv, over = abs(s) - r.travel
@@ -681,7 +724,7 @@ final class ChassisSolver {
     (shown[0], shown[1], shown[2], shown[3], shown[4], shown[5]) = (weight, slip.x, slip.y, grip.force.x, grip.force.y, grip.use)
     let rub = ahead * grip.force.x + side * grip.force.y, force = n * weight + rub
     // What lies about gets its part of that back.
-    for q in ground.touched { loose.pushed(q.piece - ground.fixed, -(q.pull * (weight / size) + rub * (q.length / o.length)), at: q.at) }
+    for q in ground.touched { lying.pushed(q.piece - ground.fixed, -(q.pull * (weight / size) + rub * (q.length / o.length)), at: q.at, speed: runs + simd_cross(turns, q.at - centre), h) }
     let resist = -TyreHeat.rolling(t, air) * weight * t.radius * tanh(spin * 5), trail = grip.moment * spin / (abs(spin) + 0.5)
     if let heat = t.heat {
       TyreHeat.step(
@@ -838,6 +881,11 @@ final class ChassisSolver {
 
   /// Where its frame is.
   var frame: MachinePlacement { MachinePlacement(position: at, turn: facing) }
+  /// How it goes as one thing, in its own seconds.
+  var motion: MachineMotion {
+    let u = speeds, q = facing, w = V3(u[3], u[4], u[5])
+    return MachineMotion(place: at + q.act(whole.center), turn: q, speed: q.act(V3(u[0], u[1], u[2]) + simd_cross(w, whole.center)), spin: q.act(w))
+  }
   func read() -> (frame: MachinePlacement, vehicle: MachineVehicle) {
     pose()
     let u = state + oU, last = state + oA
