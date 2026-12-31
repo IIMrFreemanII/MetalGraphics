@@ -42,8 +42,8 @@ struct World {
 };
 // What is counted in a tick. All but the first begins at 0 every time.
 constant uint HALT=0;             // why nothing goes on: then the bodies and the rows that the tick began with are as they were
-constant uint PAIRS=1, ROWS=2, FRESH=3, DEEP=4, POINTS=5, KNOWN=6, SUNK=7, LEVELS=8, LEFT=9, COLOURS=10, ERROR=11, BOUNCES=12, PARTS=13, TOUCHES=14, LOOKS=15, TIGHT=16, SUDDEN=17, NUMBERS=20;
-constant uint MORE_PAIRS=1, MORE_ROWS=2, MORE_COLOURS=4, BREAKS=8, LOST=16, MORE_PARTS=32, MORE_TOUCHES=64, OTHER_LOOKS=128, SNAPS=256;
+constant uint PAIRS=1, ROWS=2, FRESH=3, DEEP=4, POINTS=5, KNOWN=6, SUNK=7, LEVELS=8, LEFT=9, COLOURS=10, ERROR=11, BOUNCES=12, PARTS=13, TOUCHES=14, LOOKS=15, TIGHT=16, SUDDEN=17, SIDES=18, NEARS=19, MEETS=20, THINGS=21, TANGLES=22, NUMBERS=24;
+constant uint MORE_PAIRS=1, MORE_ROWS=2, MORE_COLOURS=4, BREAKS=8, LOST=16, MORE_PARTS=32, MORE_TOUCHES=64, OTHER_LOOKS=128, SNAPS=256, MORE_SIDES=512, MORE_NEARS=1024, MORE_MEETS=2048, MORE_THINGS=4096, TANGLED=8192;
 // How a row or a joint is solved: what pushed before once more, with a push out of each other, without it, and what bounces.
 constant uint REST=0, AGAIN=1, APART=2, BOUNCE=3;
 // Which kernels are sent in sizes that are counted: for all pairs, all rows, the new rows, each colour, a second time for what bounces, and the parts of pairs that are shared out: when there are

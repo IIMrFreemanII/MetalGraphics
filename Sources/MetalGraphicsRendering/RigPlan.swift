@@ -10,6 +10,7 @@ struct SkinWeight: Codable, Sendable, Equatable {
     factors = [1 - t, t, 0, 0]
     bulge = amount
   }
+  init(_ joints: SIMD4<UInt32>, _ factors: SIMD4<Float>, _ amount: Float) { (self.joints, self.factors, bulge) = (joints, factors, amount) }
 }
 struct SkinMatrix: Sendable, Equatable {
   var x, y, z, t: SIMD4<Float>
@@ -82,7 +83,7 @@ extension SceneObject {
       normals[dst] = length_squared(n) > 1e-10 ? normalize(n) : m.normals[dst % m.positions.count]
     }
     let inner = Array(repeatElement(m.inner, count: d.walkers).joined())
-    mesh = try SceneMesh(positions: positions, normals: normals, uv: uv, indices: indices, inner: inner)
+    mesh = try SceneMesh(positions: positions, normals: normals, uv: uv, indices: indices, inner: inner, uv2: d.walkers > 1 ? [] : m.uv2, colors: d.walkers > 1 ? [] : m.colors)
     deformation = nil
   }
 }

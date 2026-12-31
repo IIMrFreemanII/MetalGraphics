@@ -413,6 +413,46 @@ final class StudioGPUTests: XCTestCase {
     XCTAssertEqual(gpu.sampleCount, 1)
     XCTAssertEqual(right.1, 1, accuracy: 0.02)
   }
+  /// So does what bends: pieces that fly apart, and cloth.
+  func testSamplesOfWhatBendsBlend() throws {
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    try XCTSkipUnless(device.supportsFamily(.metal4) && device.supportsRaytracingFromRender)
+    let gpu = try SceneGPU(device: device), size = SIMD2(96, 64)
+    // A cube whose faces have corners of their own, so that each is flat.
+    let faces = [0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5]
+    let corners = faces.map { V3($0 & 1 == 0 ? -0.5 : 0.5, $0 & 2 == 0 ? -0.5 : 0.5, $0 & 4 == 0 ? -0.5 : 0.5) }, mesh = try SceneMesh(positions: corners, indices: corners.indices.map { UInt32($0) })
+    var lamp = SceneObject(shape: .mesh)
+    lamp.mesh = mesh
+    lamp.material = SceneMaterial(baseColor: .zero)
+    lamp.material.emission = [1, 1, 1]
+    lamp.material.emissionStrength = 1
+    var scene = RenderScene(objects: [lamp], lights: []), options = SceneDrawOptions(grid: false)
+    scene.world = StudioWorld()
+    scene.world?.strength = 0
+    options.studio.mode = .pathTraced
+    /// The light at the left and at the right of the picture, with the object bent to `x`.
+    func shot(_ x: Float) throws -> (Float, Float) {
+      let way = SkinMatrix(simd_float4x4([1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [x, 0, 0, 1]))
+      scene.objects[0].deformation = VertexMotion(weights: corners.map { _ in SkinWeight(0, 0, 0) }, matrices: [way])
+      let f = try gpu.render(scene: scene, camera: OrbitCamera(target: .zero, yaw: 0, pitch: 0), selected: nil, options: options, pixelSize: size)
+      XCTAssertTrue(f.readyEvent!.wait(untilSignaledValue: f.readyValue, timeoutMS: 10_000))
+      let mean = try XCTUnwrap(gpu.linearBuffer).contents().assumingMemoryBound(to: SIMD4<Float>.self)
+      func side(_ columns: Range<Int>) -> Float { (0..<size.y).flatMap { y in columns.map { mean[y * size.x + $0].x } }.max()! }
+      return (side(0..<40), side(56..<96))
+    }
+    XCTAssertEqual(try shot(-1.5).0, 1, accuracy: 0.02)
+    options.blends = true
+    let both = try shot(1.5)
+    XCTAssertEqual(gpu.sampleCount, 2)
+    XCTAssertEqual(both.0, 0.5, accuracy: 0.02)
+    XCTAssertEqual(both.1, 0.5, accuracy: 0.02)
+    // Without that, what bends begins the picture again.
+    options.blends = false
+    let right = try shot(1.4)
+    XCTAssertEqual(gpu.sampleCount, 1)
+    XCTAssertEqual(right.0, 0, accuracy: 0.02)
+    XCTAssertEqual(right.1, 1, accuracy: 0.02)
+  }
 
   /// Relief that is cut for the camera depends on where its object stands and on where it is seen from. When either
   /// moves between the samples of a picture, it keeps the cut of the first.

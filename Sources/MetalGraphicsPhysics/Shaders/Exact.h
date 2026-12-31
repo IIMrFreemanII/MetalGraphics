@@ -1,5 +1,5 @@
 #pragma once
-#include "Shapes.h"
+#include "Away.h"
 // What is met as it is, with holes and hollows: how it is kept (ExactShape.swift), and how the places where two touch are gathered. Where they touch is found in Exact.metal.
 //
 // What stands or moves by itself (MESH) begins with how many boxes and how many triangles it has, and whether its surface is closed; then come two rows for each box of its tree, four for
@@ -12,14 +12,6 @@ constant uint TOPS=9;         // the points that are kept for each of them: the 
 constant uint PAST=32;        // how many points of the last tick are looked at
 constant float FLAT=0.99999f; // two ways that are this much alike are one for what is round: 0.26 degrees
 constant float ALIKE=0.999f;  // and for all others: 2.6 degrees
-
-// A way in 32 bits: on the sides of an octahedron, laid flat.
-static inline float3 opened(uint b) {
-  float2 a=(float2(float(b&0xffff),float(b>>16))-1.0f)/32767.0f-1.0f;
-  float up=1-abs(a.x)-abs(a.y);
-  if(up<0) a=float2((1-abs(a.y))*(a.x<0 ? -1.0f : 1.0f),(1-abs(a.x))*(a.y<0 ? -1.0f : 1.0f));
-  return normalize(float3(a.x,a.y,up));
-}
 
 // Two bodies, seen from the middle of the first and in its axes.
 struct Meeting {

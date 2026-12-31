@@ -8,7 +8,8 @@ import Metal
 import os
 import simd
 
-private let bodyKernels = KernelSet(.module, files: ["Bodies.metal", "Contacts.metal", "Exact.metal", "Joints.metal", "Links.metal", "Press.metal", "Ties.metal"], headers: ["Bodies.h", "Press.h", "Shapes.h", "Exact.h"], prefix: "body")
+private let bodyKernels = KernelSet(.module, files: ["Bodies.metal", "Cloth.metal", "ClothSharp.metal", "ClothThings.metal", "Contacts.metal", "Exact.metal", "Joints.metal", "Links.metal", "Press.metal", "Ties.metal"],
+                                  headers: ["Bodies.h", "Press.h", "Shapes.h", "Away.h", "Exact.h", "Cloth.h"], prefix: "body")
 
 /// Where all bodies are at one tick, as `RigidPoseBuffer` has it. Once nobody holds its memory any more it is used for another tick.
 final class BodySlice {
@@ -21,6 +22,8 @@ final class BodySlice {
   /// Whether somebody still reads it.
   var isLent: Bool { !isKnownUniquelyReferenced(&memory) }
   func write(_ data: Data) { data.withUnsafeBytes { buffer.contents().copyMemory(from: $0.baseAddress!, byteCount: $0.count) } }
+  /// The same as another one, while the GPU does nothing.
+  func write(_ other: BodySlice) { buffer.contents().copyMemory(from: other.memory.contents, byteCount: min(buffer.length, other.buffer.length)) }
   /// Where some of the `count` bodies are and how they go, while the GPU does nothing: what each weighs stays.
   func write(_ poses: [(body: Int, pose: RigidPose)], of count: Int) {
     let rows = buffer.contents().assumingMemoryBound(to: R4.self)
@@ -75,14 +78,17 @@ final class BodySolver {
   struct Numbers {
     var halt: UInt32 = 0, pairs: UInt32 = 0, rows: UInt32 = 0, fresh: UInt32 = 0, deepest: UInt32 = 0, points: UInt32 = 0, known: UInt32 = 0, sunk: UInt32 = 0, levels: UInt32 = 0, left: UInt32 = 0
     var colors: UInt32 = 0, error: UInt32 = 0, bounces: UInt32 = 0, parts: UInt32 = 0, touches: UInt32 = 0, looks: UInt32 = 0, tight: UInt32 = 0, sudden: UInt32 = 0
-    private var spare: (UInt32, UInt32) = (0, 0)
-    static let count = 20
+    /// Of cloth: the pairs of patches, of points, triangles and edges, and those of them that touch, the most at once; the most things near a patch; and how often it goes through itself.
+    var sides: UInt32 = 0, nears: UInt32 = 0, meets: UInt32 = 0, things: UInt32 = 0, tangles: UInt32 = 0
+    private var spare: UInt32 = 0
+    static let count = 24
     static let morePairs: UInt32 = 1, moreRows: UInt32 = 2, moreColors: UInt32 = 4, breaks: UInt32 = 8, lost: UInt32 = 16, moreParts: UInt32 = 32, moreTouches: UInt32 = 64, otherLooks: UInt32 = 128
-    static let snaps: UInt32 = 256
+    static let snaps: UInt32 = 256, moreSides: UInt32 = 512, moreNears: UInt32 = 1024, moreMeets: UInt32 = 2048, moreThings: UInt32 = 4096, tangled: UInt32 = 8192
   }
   /// A tick: from which slice to which, which groups no longer hold in it, what is another whole in it because ties gave way, whether more of them do when they bear too much, what pushes, and how
   /// those go that move by themselves.
-  struct Order { let from, to: BodySlice, tick: Int; var frees = [Int](), moves = [BodyWholes.Move](), tries = 0, pushes = [BodyPush](), leads = [BodyLead]() }
+  /// `finer` is how often its small steps are cut in four for cloth.
+  struct Order { let from, to: BodySlice, tick: Int; var frees = [Int](), moves = [BodyWholes.Move](), tries = 0, pushes = [BodyPush](), leads = [BodyLead](), finer = 0 }
   /// What the ticks of a piece told: the groups and the ties that no longer hold after the last of them, the joints that gave way at the end of a tick, and how many milliseconds the GPU took.
   struct Told { let numbers: [Numbers], broken, snapped: [Int], torn: [(joint: Int, tick: Int)], milliseconds: Double }
   /// Ticks that were given to the GPU together.
@@ -120,6 +126,8 @@ final class BodySolver {
 
   let input: BodyInput
   let steps: Int
+  /// The tick on the timeline with which it begins: what is worked out before the timeline does begins before 0.
+  private let first: Int
   let device: any MTLDevice
   private let pipelines: GPUPipelines
   private var work: GPUWork
@@ -132,7 +140,7 @@ final class BodySolver {
   private struct Side { var spans, pulls, pairs, rows, marks: any MTLBuffer }
   private var sides = [Side](), turn = 0
   private(set) var room = (pairs: 0, rows: 0)
-  private let dims, tags, geometry, lists, joints, passes: any MTLBuffer
+  private let dims, tags, clothTags, geometry, lists, joints, passes: any MTLBuffer
   private let bounds, heads, next, base, given, bids, hits, bins, sizes, ctl: any MTLBuffer
   /// The last has how what touches bodies with joints is in the equations of these.
   private var arms, fresh, sorted, felt: any MTLBuffer
@@ -145,6 +153,8 @@ final class BodySolver {
   private let tied: TieRoom?
   /// What joints need that are solved at once, when there are any.
   private let linked: LinkRoom?
+  /// What cloth needs, when there is any.
+  private let clothed: ClothRoom?
   /// What hangs together, as `dims` has it.
   private var hanging: UUID?
   /// In how many parts a tick is done, each with a look of its own at what touches: 1, 2 or 4. When it has to be another number it is given again.
@@ -162,8 +172,8 @@ final class BodySolver {
   /// What joints leave for the next tick, in bytes.
   private var pulls: Int { input.links.map { 16 * $0.kept } ?? 32 * jointCount }
 
-  init(_ input: BodyInput, gravity: R3, steps: Int, on device: any MTLDevice) throws {
-    (self.input, self.steps, self.device) = (input, steps, device)
+  init(_ input: BodyInput, gravity: R3, steps: Int, first: Int = 0, on device: any MTLDevice) throws {
+    (self.input, self.steps, self.first, self.device) = (input, steps, first, device)
     pipelines = try bodyKernels.pipelines(on: device)
     work = try GPUWork(on: device)
     frames = try (0..<Self.ahead).map { _ in try GPUFrame(device) }
@@ -197,6 +207,7 @@ final class BodySolver {
       return b
     }
     (dims, tags, geometry, lists, joints) = try (fixed(input.dims), fixed(input.tags), fixed(input.geometry), fixed(input.lists), fixed(input.joints))
+    clothTags = try input.cloth == nil ? tags : fixed(input.clothTags)
     // What a kernel is told: for each colour its number and each way to solve it, and for each colour of joints its first one and the same.
     var told = [U4]()
     for c in 0..<32 { for how in 0..<4 { told.append(U4(UInt32(c), UInt32(how), 0, 0)) } }
@@ -225,7 +236,8 @@ final class BodySolver {
                           rounds: fixed(l.plan.rows), light: own(16 * n), sums: own(32 * nodes),
                           nodes: own(LinkRoom.node * nodes), links: own(LinkRoom.link * l.plan.links.count), said: own(LinkRoom.said * l.count), worst: own(4 * l.count))
     }
-    for b in made { residency.addAllocation(b) }
+    clothed = try input.cloth.map { try ClothRoom($0, bodies: n, on: device) { try Self.own($0, device) } }
+    for b in made + (clothed.map { $0.still + $0.grown } ?? []) { residency.addAllocation(b) }
     work.queue.addResidencySet(residency)
     try grow(pairs: 8 * input.loose + 1024, rows: 4 * input.loose + 512, keeping: (0, 0))
     if input.hasExact { try share(parts: 4 * input.loose + 1024, touches: 4 * input.loose + 1024) }
@@ -240,8 +252,8 @@ final class BodySolver {
   }
   /// How many bytes it has on the GPU, but for the slices.
   var bytes: Int {
-    let still: [any MTLBuffer] = [dims, tags, geometry, lists, joints, passes, bounds, heads, next, base, given, bids, hits, bins, sizes, ctl, arms, fresh, sorted] + (input.hasExact ? [parts, touches] : []) + (between.map { [$0] } ?? []) + (tied?.all ?? []) + (linked.map { $0.all + [felt] } ?? [])
-    return still.reduce(0) { $0 + $1.length } + sides.reduce(0) { $0 + $1.spans.length + $1.pulls.length + $1.pairs.length + $1.rows.length + $1.marks.length }
+    let still: [any MTLBuffer] = [dims, tags, geometry, lists, joints, passes, bounds, heads, next, base, given, bids, hits, bins, sizes, ctl, arms, fresh, sorted] + (input.hasExact ? [parts, touches] : []) + (between.map { [$0] } ?? []) + (tied?.all ?? []) + (linked.map { $0.all + [felt] } ?? []) + (clothed.map { $0.still + $0.grown } ?? [])
+    return (clothed == nil ? 0 : clothTags.length) + still.reduce(0) { $0 + $1.length } + sides.reduce(0) { $0 + $1.spans.length + $1.pulls.length + $1.pairs.length + $1.rows.length + $1.marks.length }
   }
   /// Makes room for more pairs and rows, while nothing is on its way. `keeping` is how many there are of what the next tick begins with.
   func grow(pairs: Int, rows: Int, keeping: (pairs: Int, rows: Int)) throws {
@@ -289,6 +301,18 @@ final class BodySolver {
     residency.commit()
     exact = new
   }
+  /// Makes room for more that cloth may touch, while nothing is on its way, and for half as much again.
+  func spread(_ n: Numbers) throws {
+    guard let clothed else { return }
+    let old = clothed.grown
+    func more(_ halt: UInt32, _ count: UInt32) -> Int { n.halt & halt != 0 ? Int(count) * 3 / 2 : 0 }
+    try clothed.grow(ClothRoom.Room(sides: more(Numbers.moreSides, n.sides), nears: more(Numbers.moreNears, n.nears), meets: more(Numbers.moreMeets, n.meets), things: min(max(1, count), more(Numbers.moreThings, n.things)))) { try Self.own($0, device) }
+    for b in old { residency.removeAllocation(b) }
+    for b in clothed.grown { residency.addAllocation(b) }
+    residency.commit()
+  }
+  /// How large a slice is, in bytes: 64 for each body, and behind them the cloth.
+  var slice: Int { 64 * count + (input.cloth.map { ClothRoom.bytes($0).all } ?? 0) }
   /// Work beside the ticks, while nothing else is on its way, and waits for it.
   private func run(_ frame: GPUFrame? = nil, _ body: (any MTL4ComputeCommandEncoder, GPUFrame) throws -> Void) throws {
     let frame = try frame ?? GPUFrame(device)
@@ -309,7 +333,20 @@ final class BodySolver {
 
   /// What the first tick begins with.
   func start() throws -> State {
-    State(slice: input.state.withUnsafeBytes { Data($0) }, spans: Data(count: 8 * count), pulls: Data(count: pulls), strain: try settled())
+    State(slice: input.state.withUnsafeBytes { Data($0) } + (input.cloth.map(ClothRoom.start) ?? Data()), spans: Data(count: 8 * count), pulls: Data(count: pulls), strain: try settled())
+  }
+  /// The cloths that had ticks before the first one begin as they are after these: `cloth` is what a slice of such a world has behind its bodies.
+  func begin(with cloth: UnsafeRawPointer, _ state: inout State) {
+    guard let input = input.cloth else { return }
+    let sizes = ClothRoom.bytes(input), begin = 64 * count
+    func take(_ range: Range<Int>) { state.slice.replaceSubrange(begin + range.lowerBound..<begin + range.upperBound, with: UnsafeRawBufferPointer(start: cloth + range.lowerBound, count: range.count)) }
+    for one in input.cloths where one.settles {
+      take(32 * one.points.lowerBound..<32 * one.points.upperBound)
+      take(sizes.likes + 8 * one.triangles.lowerBound..<sizes.likes + 8 * one.triangles.upperBound)
+      take(sizes.lies + 4 * one.points.lowerBound..<sizes.lies + 4 * one.points.upperBound)
+    }
+    // How often they go through themselves is known too, but only when no other cloth had to stand.
+    if input.cloths.allSatisfy(\.settles) { take(sizes.tangles..<sizes.lies) }
   }
   /// What ties bear before the first tick: the weight of what hangs on something that stands, and what a whole pulls apart that spins.
   private func settled() throws -> Data {
@@ -389,7 +426,7 @@ final class BodySolver {
     }
     let knots = tied?.input.knots.count ?? 0
     let spans = part(8, count, of: count), pulls = part(1, self.pulls, of: self.pulls), strain = part(TieRoom.kept.strain + TieRoom.kept.forces, knots, of: knots), pairs = part(16, Int(last.pairs), of: room.pairs)
-    return State(slice: Data(bytes: slice.memory.contents, count: 64 * count), spans: spans, pulls: pulls, strain: strain, pairs: pairs,
+    return State(slice: Data(bytes: slice.memory.contents, count: self.slice), spans: spans, pulls: pulls, strain: strain, pairs: pairs,
                  rows: part(Self.row, Int(last.rows), of: room.rows), marks: part(Self.mark, Int(last.rows), of: room.rows))
   }
 
@@ -438,6 +475,7 @@ final class BodySolver {
     }
     if let links = input.links { try frame.room("torn", links.count, of: UInt32.self, device).update(repeating: 0, count: links.count) }
     _ = try frame.room("records", orders.count, of: Numbers.self, device)
+    let sheets = try clothed.map { _ in try frame.room("sheets", orders.count * looks, of: ClothRoom.Sheets.self, device) }
     if groups > 0 { try frame.room("broken", groups, of: UInt32.self, device).update(repeating: 0, count: groups) }
     let copied = copying.map { (pairs: min($0.pairs, room.pairs), rows: min($0.rows, room.rows)) }
     if let copied { _ = try frame.room("copy", 8 * n + pulls + (TieRoom.kept.strain + TieRoom.kept.forces) * (tied?.input.knots.count ?? 0) + 16 * copied.pairs + (Self.row + Self.mark) * copied.rows, of: UInt8.self, device) }
@@ -461,6 +499,7 @@ final class BodySolver {
         w.grid.z = look == 0 ? Self.tick : Self.tick / Float(looks)
         w.exact = U4(UInt32(exact.parts), UInt32(exact.touches), UInt32(look), UInt32(looks))
         worlds[k * looks + look] = w
+        if let clothed, let sheets { sheets[k * looks + look] = clothed.sheets(gravity: R3(world.pull.x, world.pull.y, world.pull.z), seconds: Float(first + order.tick - 1) * Self.tick, look: w.grid.z, level: order.finer) }
       }
       for (i, p) in order.pushes.enumerated() { pushes[at.push + i] = p }
       for (i, l) in order.leads.enumerated() { leads[at.lead + i] = l }
@@ -497,6 +536,13 @@ final class BodySolver {
     submissions += 1
     isHalted = false
     return Piece(number: frame.value, count: orders.count, frame: frame, copied: copied)
+  }
+  /// From 0 to 1 by a number, as if by chance (splitmix64).
+  static func chance(_ number: UInt64) -> Float {
+    var m = number &* 0x9e37_79b9_7f4a_7c15
+    m = (m ^ m >> 30) &* 0xbf58_476d_1ce4_e5b9
+    m = (m ^ m >> 27) &* 0x94d0_49bb_1331_11eb
+    return Float((m ^ m >> 31) >> 40) / Float(1 << 24)
   }
   /// The state that the next tick begins with is that before the last `ticks` again: they were not done.
   func takeBack(_ ticks: Int) { if ticks % 2 == 1 { turn = 1 - turn } }
@@ -538,6 +584,21 @@ final class BodySolver {
       row("bodyTieClear", tied.loads.length / 4)
       set([14: hits])
     }
+    // Cloth goes beside the bodies: it is lent what is near in every small step, and has the rest of its tick to itself.
+    var cloth = clothed.map { ClothRoom.Pass(run, $0, sheets: (k * looks + look) * MemoryLayout<ClothRoom.Sheets>.stride, level: order.finer) }
+    let clothFrom = 64 * n, lent = clothed.map { _ in
+      ClothRoom.Bodies(state: to, dims: dims, tags: clothTags, geometry: geometry, bounds: bounds, base: base, given: given, ctl: ctl, light: linked?.light ?? dims, lightFrom: linked == nil ? 16 * n : 0,
+                       world: (k * looks + look) * MemoryLayout<World>.stride)
+    }
+    /// What every kernel of the bodies is told, after those of cloth.
+    func back() {
+      run.buffer("worlds", 0, offset: (k * looks + look) * MemoryLayout<World>.stride)
+      set([1: to, 2: dims, 3: tags, 5: ctl, 9: from, 11: given, 13: bids, 14: hits])
+    }
+    if isFirst, cloth != nil {
+      cloth!.begin(from: order.from.buffer, to: order.to.buffer, at: clothFrom)
+      back()
+    }
     set([9: heads])
     row("bodyClear", cells)
     if jointCount > 0 {
@@ -578,6 +639,11 @@ final class BodySolver {
     set([6: new.pairs, 7: new.spans, 8: bounds, 9: heads, 10: next, 11: lists])
     row("bodyReach", n)
     run.barrier()
+    if cloth != nil {
+      cloth!.seek(lent!)
+      back()
+      set([6: new.pairs, 7: new.spans, 8: bounds, 9: heads, 10: next, 11: lists])
+    }
     row("bodyInsert", n)
     run.barrier()
     row("bodyFind", n)
@@ -651,6 +717,17 @@ final class BodySolver {
     }
     let kernel = input.ends ? "bodyPressEnds" : input.goes ? "bodyPressAlong" : "bodyPress"
     func press(_ how: Int) { press(how, kernel, kernel + "Last") }
+    /// The cloth's part of a small step, between what pulls at the bodies and what pushes them apart.
+    func weave(_ step: Int) {
+      guard cloth != nil else { return }
+      cloth!.go(lent!) { part in
+        // At the first of a tick it is looked at at once.
+        look + step + part == 0 ? 0 : Self.chance(UInt64(order.tick) << 24 | UInt64(look) << 20 | UInt64(step) << 8 | UInt64(part))
+      }
+      back()
+      set([6: joints, 7: new.rows, 8: base, 9: from, 10: sorted, 11: bins, 12: new.pulls, 13: given, 15: arms])
+      if let linked { set([13: linked.said, 14: linked.light]) }
+    }
     /// Before a small step: gravity, and what pushed in the last one once more.
     func pull(_ step: Int) {
       pass(step > 0 ? 1 : isFirst ? 0 : 2)
@@ -722,6 +799,7 @@ final class BodySolver {
         set([3: linked.sums, 8: base, 10: linked.members, 11: linked.holds])
         row("bodyLinkPull", links.bodies.count)
         run.barrier()
+        weave(step)
         touch("bodyLinkPress", Self.apart, linked.sums, linked.sums)
         solve(Self.apart)
         row("bodyLinkDrift", n)
@@ -749,6 +827,7 @@ final class BodySolver {
         run.barrier()
         join(Self.again)
         if step == 0 { press(Self.again) }
+        weave(step)
         join(Self.apart)
         press(Self.apart)
         row("bodyDrift", n)
@@ -811,6 +890,11 @@ final class BodySolver {
       run.buffer("snaps", 8)
       row("bodyTieSnap", ties)
       run.barrier()
+    }
+    if cloth != nil {
+      cloth!.end(ctl, from: order.from.buffer, to: order.to.buffer, at: clothFrom)
+      back()
+      dispatches += cloth!.dispatches
     }
     run.buffer("records", 8)
     row("bodyRecord", Numbers.count)

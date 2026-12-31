@@ -106,6 +106,33 @@ extension PolyMesh {
     return PolyPick(domain, (domain == .point ? pointIDs : faceIDs).map(wanted.contains))
   }
 
+  /// The points of this mesh that lie where what is picked on another one of the same shape does, whatever faces both have: those along picked edges and in picked faces, and the nearest to each point
+  /// that was picked. With `filling` also what is between picked points that are neighbours there.
+  public func points(under pick: PolyPick, of other: PolyMesh, filling: Bool = false) -> PolyPick {
+    let topology = PolyTopology(other)
+    var now = [Bool](repeating: false, count: pointCount), was = pick.domain == .point ? pick.members : [Bool](repeating: false, count: other.pointCount), sides = Set<SIMD2<Int32>>()
+    if pick.domain != .point { for (i, isIn) in pick.to(.point, in: other, topology).members.enumerated() where isIn { was[i] = true } }
+    if pick.domain == .edge { sides = Set(zip(topology.edges, pick.members).lazy.filter(\.1).map(\.0)) }
+    guard was.contains(true), !isEmpty, !other.isEmpty else { return PolyPick(.point, now) }
+    let there = Distance(other), here = Distance(self), most = 0.99
+    for (i, p) in positions.enumerated() {
+      guard let at = there.nearest(SIMD3<Double>(p)) else { continue }
+      let corners = there.corners[at.triangle], share = at.share, ends = SIMD3(other.corners[Int(corners.x)], other.corners[Int(corners.y)], other.corners[Int(corners.z)])
+      switch pick.domain {
+      case .face: now[i] = pick.members[Int(topology.faceOf[Int(corners.x)])]
+      case .edge:
+        for (a, b) in [(0, 1), (1, 2), (2, 0)] where share[a] + share[b] > most && sides.contains([min(ends[a], ends[b]), max(ends[a], ends[b])]) { now[i] = true }
+      default: now[i] = filling && (0..<3).reduce(0) { $0 + (was[Int(ends[$1])] ? share[$1] : 0) } > most
+      }
+    }
+    for i in was.indices where was[i] {
+      guard let at = here.nearest(SIMD3<Double>(other.positions[i])) else { continue }
+      let corner = at.share.x >= max(at.share.y, at.share.z) ? 0 : at.share.y >= at.share.z ? 1 : 2
+      now[Int(corners[Int(here.corners[at.triangle][corner])])] = true
+    }
+    return PolyPick(.point, now)
+  }
+
   /// What `named` finds again: the identities of what a pick holds, in the order of the mesh.
   public func names(of pick: PolyPick, _ topology: PolyTopology) -> [String] {
     pick.members.indices.lazy.filter { pick.members[$0] }.map { i in

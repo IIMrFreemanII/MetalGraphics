@@ -41,6 +41,8 @@ struct BodyInput {
   /// How they begin.
   let state: [R4]
   let dims: [R4], tags: [U4], geometry: [R4]
+  /// `tags` as cloth has them: whatever counts as it is has its triangles there. Empty without cloth.
+  let clothTags: [U4]
   /// The planes, then for each body where the list of those that it does not touch begins, and then these lists.
   let lists: [UInt32], planes: Int
   /// Joints that are solved one after the other. Those of a colour lie together, and share no body that moves.
@@ -62,9 +64,21 @@ struct BodyInput {
   let pushes: [Int: [BodyPush]]
   /// What hangs together by ties at tick 0. Nil without ties.
   let wholes: BodyWholes?
+  /// Nil without cloth.
+  let cloth: ClothInput?
 
-  /// `linked` solves all joints that hang together at once.
-  init(_ bodies: [RigidBody], ties: [BodyTie] = [], guests: [BodyGuest] = [], linked: Bool = true) throws {
+  private static let nothing: RigidSettings = {
+    var s = RigidSettings(mass: 0)
+    (s.group, s.mask) = (0, 0)
+    return s
+  }()
+  /// `linked` solves all joints that hang together at once. `steps` is how many small steps a tick has.
+  init(_ given: [RigidBody], ties: [BodyTie] = [], guests: [BodyGuest] = [], cloths: [BodyCloth] = [], linked: Bool = true, steps: Int = 4) throws {
+    cloth = try cloths.isEmpty ? nil : ClothInput(cloths, given, steps: steps)
+    // The kernels need a body, and be it one that nothing meets.
+    var bodies = given.isEmpty && !cloths.isEmpty ? [RigidBody(id: UUID(), shape: .sphere(0.001), position: [0, -50_000, 0], settings: Self.nothing)] : given
+    // What holds points of a cloth weighs as much more.
+    for (i, mass) in cloth?.carried ?? [:] { bodies[i].settings.mass = ClothInput.weighed(bodies[i].settings.mass, carries: mass) }
     guard linked || !bodies.contains(where: { $0.settings.joints.contains(where: \.needsLinks) }) else { throw ComputeError.invalidBatch }
     // What a joint takes, or a group, no tie holds, and nothing that is part of a guest.
     let ids = Dictionary(bodies.enumerated().map { ($1.id, $0) }) { a, _ in a }, own = Set(guests.flatMap(\.bodies)), jointed = ties.isEmpty && guests.isEmpty ? [] : RigidInput.jointed(bodies, ids)
@@ -77,25 +91,55 @@ struct BodyInput {
     (count, self.first, bonds, tags) = (n, first, input.bonds, input.attributes)
     self.guests = first + input.bonds.count..<first + input.bonds.count + guests.count
     // An empty list has no memory of its own.
-    geometry = input.geometry.isEmpty ? [.zero] : input.geometry
+    var geometry = input.geometry.isEmpty ? [.zero] : input.geometry
+    // Cloth meets whatever counts as it is by its triangles, what is loose too, and a hull by those of what it stands for.
+    var covers = [Int: BodyCover.Made]()
+    if cloth != nil {
+      var seen = input.attributes, placed = [ObjectIdentifier: UInt32](), same = [ExactShape: ExactShape]()
+      func put(_ i: Int, _ what: AnyObject, _ rows: () throws -> [R4]) rethrows {
+        if placed[ObjectIdentifier(what)] == nil {
+          placed[ObjectIdentifier(what)] = UInt32(geometry.count)
+          geometry += try rows()
+        }
+        (seen[i].x, seen[i].y) = (7, placed[ObjectIdentifier(what)]!)
+      }
+      for (i, b) in bodies.enumerated() {
+        switch b.shape {
+        case .exact(let shape):
+          let one = same[shape] ?? shape
+          same[shape] = one
+          try put(i, one, one.surface)
+        case .convex:
+          guard let cover = b.cover, let made = cover.made else { continue }
+          put(i, cover) { made.rows }
+          covers[i] = made
+        default: continue
+        }
+      }
+      clothTags = seen
+    } else { clothTags = [] }
+    self.geometry = geometry
 
     var state = input.state, dims = input.shapes, sizes = [Float]()
     for i in 0..<n {
       let shape = input.shapes[i], turning = input.shapes[n + i]
-      var size = R3.zero
+      var size = R3.zero, reach = i < first ? shape.z : 0
       if i < first {
         switch bodies[i].shape {
         case .plane: break
         case .sphere(let r): size.x = r
         case .capsule(let r, let h): size = [r, h, 0]
         case .box(let half): size = half
-        case .convex(let points): size = points.reduce(.zero) { simd_max($0, simd_abs($1)) }
+        case .convex(let points):
+          size = points.reduce(.zero) { simd_max($0, simd_abs($1)) }
+          // It is looked for by the box around both.
+          if let cover = covers[i] { (size, reach) = (simd_max(size, cover.half), max(reach, cover.reach)) }
         case .exact(let shape): size = shape.half
         }
         if input.state[i].w != 0, shape.z > 0, !own.contains(i) { sizes.append(shape.z) }
       }
       dims[i] = R4(size, shape.w)
-      dims[n + i] = R4(turning.x, turning.y, turning.z, i < first ? shape.z : 0)
+      dims[n + i] = R4(turning.x, turning.y, turning.z, reach)
     }
     dims += (0..<n).map { i in
       guard i < first else { return .zero }

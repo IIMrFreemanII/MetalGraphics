@@ -18,6 +18,12 @@ public struct GeometryFrame: Equatable, Sendable {
     self.turn = turn
   }
   var key: String { "\(scale) \(turn.vector)" }
+  /// How long each of the object's axes shows, the longest as 1; nil for an object that is as large along each of them, or flat.
+  public var stretch: SIMD3<Float>? {
+    let size = simd_abs(scale), most = size.max()
+    guard size != SIMD3(repeating: most), size.min() > 1e-6 * most else { return nil }
+    return size / most
+  }
 }
 
 /// What a step that copies has to know of a thing: the box around it, about its own place, at its size and turned as it stands; and how many things one copy shows, with those

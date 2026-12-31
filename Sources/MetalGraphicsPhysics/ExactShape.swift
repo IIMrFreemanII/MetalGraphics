@@ -1,5 +1,6 @@
 import Foundation
 import MetalGraphicsSimulation
+import os
 import simd
 
 /// A thing as other bodies meet it when nothing simpler stands in for it: with its holes and hollows. It is made once from triangles, and never changes, so all bodies of the same form share it.
@@ -31,6 +32,18 @@ public final class ExactShape: Hashable, Sendable {
   private let positions: [SIMD3<Float>], indices: [UInt32]
   /// Its triangles as a body with this shape has them, for whoever else meets it.
   public var triangles: (corners: [SIMD3<Float>], indices: [UInt32]) { (positions.map { turn.inverse.act($0 - center) }, indices) }
+  /// Its triangles as the shaders of cloth have them, in the axes of the body. Cloth meets loose things by these too: it is so thin that distances in a grid, which are blurred at edges, are too
+  /// coarse for it. They are made when they are first asked for.
+  func surface() throws -> [R4] {
+    try outside.withLock { made in
+      if let made { return made }
+      guard indices.count / 3 <= Self.mostTriangles else { throw SimulationError("Something that touches cloth can have \(Self.mostTriangles) triangles at most.") }
+      let own = try ExactTriangles(Welded(triangles.corners, indices), about: .zero, forCloth: true).rows
+      made = own
+      return own
+    }
+  }
+  private let outside = OSAllocatedUnfairLock(initialState: [R4]?.none)
 
   /// The most triangles that something that stands may have.
   public static let mostTriangles = 1_000_000
@@ -224,6 +237,10 @@ struct Welded {
   }
   /// The way out beside the edge from a corner to the next.
   func beside(_ t: Int, _ k: Int) -> R3 { normalize(cross(places[Int(triangles[t][(k + 1) % 3])] - places[Int(triangles[t][k])], looks[t])) }
+  /// Whether an edge at a place has no neighbour.
+  func isOpen(at v: Int) -> Bool {
+    (first[v]..<first[v + 1]).contains { i in let t = Int(corners[i]) / 3, k = Int(corners[i]) % 3; return across(t, k) == nil || across(t, (k + 2) % 3) == nil }
+  }
   /// Where all edges lead that begin at a place.
   func ways(from v: Int) -> [R3] {
     var ends = [Int32]()
@@ -243,25 +260,40 @@ struct ExactTriangles {
   /// with its first triangle and how many it has (8 times the first and the count, or 0 when it holds other boxes); for each triangle three corners, each with the way that the neighbour
   /// looks across the edge to the next corner, or the way out beside that edge when there is none, and then for each corner where its list of edges is (16 times the first row and how many
   /// rows), with a bit for each edge that has no neighbour; and these lists, four ways in a row.
+  ///
+  /// For cloth there are bits, from the third on, for the corners and then for the edges that stand out, each in one of the triangles that have it alone. And before each list is the way from the
+  /// corner to where all faces that meet there are a metre farther out, with how thick the thing is behind it: 0 for a sheet.
   let rows: [R4]
   /// The most rows in such a list.
   private static let longest = 15
+  /// What rises less than this over what is beside it, as a share of how far away that is, does not stand out.
+  private static let flat: Float = 5e-4
 
-  init(_ all: Welded) throws {
+  /// They are kept as seen from `about`, or from the middle of their box.
+  init(_ all: Welded, about: R3? = nil, forCloth: Bool = false) throws {
     guard !all.triangles.isEmpty else { throw SimulationError("That is nothing that others could lie on.") }
     var low = R3(repeating: .infinity), high = -low
     for v in all.triangles { for k in 0..<3 { (low, high) = (simd_min(low, all.places[Int(v[k])]), simd_max(high, all.places[Int(v[k])])) } }
-    let center = 0.5 * (low + high), n = all.triangles.count
+    let center = about ?? 0.5 * (low + high), n = all.triangles.count
     (count, self.center, half) = (n, center, 0.5 * (high - low))
     reach = all.triangles.reduce(Float(0)) { far, v in (0..<3).reduce(far) { max($0, length(all.places[Int(v[$1])] - center)) } }
-    var isClosed = true, sides = [SIMD3<UInt32>](), open = [UInt32]()
+    var isClosed = true, sides = [SIMD3<UInt32>](), open = [UInt32](), rises = [SIMD3<Float>](), isAlone = [SIMD3<UInt32>]()
     for t in 0..<n {
-      var side = SIMD3<UInt32>.zero, bits: UInt32 = 0
+      var side = SIMD3<UInt32>.zero, bits: UInt32 = 0, rise = SIMD3<Float>.zero, alone = SIMD3<UInt32>.zero
       for k in 0..<3 {
         let other = all.across(t, k)
         if other == nil { bits |= 1 << UInt32(k) }
         if !(other?.isEven ?? false) { isClosed = false }
         side[k] = packed(other?.look ?? all.beside(t, k))
+        if forCloth {
+          // How far the surface falls away beyond the edge; and whether this is the one of its two triangles that tells of it.
+          rise[k] = other.map { dot($0.look, all.beside(t, k)) } ?? 1
+          alone[k] = other?.isEven != true || all.triangles[t][k] < all.triangles[t][(k + 1) % 3] ? 1 : 0
+        }
+      }
+      if forCloth {
+        rises.append(rise)
+        isAlone.append(alone)
       }
       sides.append(side)
       open.append(bits)
@@ -312,9 +344,10 @@ struct ExactTriangles {
     }
     build(0..<n)
 
-    let begin = 1 + nodes.count + 4 * n
+    let begin = 1 + nodes.count + 4 * n, corners = forCloth ? Self.corners(all, center, nodes, order, isClosed: isClosed) : []
     var lists = [R4](), where_ = [UInt32](repeating: 0, count: all.places.count)
     for v in all.places.indices where all.first[v] < all.first[v + 1] {
+      if forCloth { lists.append(corners[v].look) }
       var ways = all.ways(from: v).map(packed)
       let most = 4 * Self.longest
       if ways.count > most { ways = (0..<most).map { ways[$0 * ways.count / most] } }
@@ -322,14 +355,73 @@ struct ExactTriangles {
       where_[v] = UInt32(begin + lists.count) << 4 | UInt32(ways.count / 4)
       for k in stride(from: 0, to: ways.count, by: 4) { lists.append(R4(bits: U4(ways[k], ways[k + 1], ways[k + 2], ways[k + 3]))) }
     }
-    var rows = [R4(bits: U4(UInt32(nodes.count / 2), UInt32(n), isClosed ? 1 : 0, 0))] + nodes
+    var rows = [R4(bits: U4(UInt32(nodes.count / 2), UInt32(n), isClosed ? 1 : 0, 0))] + nodes, isKnown = [Bool](repeating: false, count: all.places.count)
     rows.reserveCapacity(begin + lists.count)
     for i in order {
       let t = Int(i), v = all.triangles[t]
+      if forCloth {
+        for k in 0..<3 {
+          if !isKnown[Int(v[k])], corners[Int(v[k])].standsOut { open[t] |= 8 << UInt32(k) }
+          isKnown[Int(v[k])] = true
+          if isAlone[t][k] == 1, isClosed ? rises[t][k] > Self.flat : abs(rises[t][k]) > Self.flat { open[t] |= 64 << UInt32(k) }
+        }
+      }
       for k in 0..<3 { rows.append(R4(all.places[Int(v[k])] - center, Float(bitPattern: sides[t][k]))) }
       rows.append(R4(bits: U4(where_[Int(v.x)], where_[Int(v.y)], where_[Int(v.z)], open[t])))
     }
     self.rows = rows + lists
+  }
+
+  /// The way out at each corner, as far as all its faces are a metre farther out there (as well as may be, when they are more than three), with how thick the thing is behind it, and whether it stands
+  /// out there at all.
+  private static func corners(_ all: Welded, _ center: R3, _ nodes: [R4], _ order: [Int32], isClosed: Bool) -> [(look: R4, standsOut: Bool)] {
+    let many = all.places.count, part = 1024
+    var made = [(look: R4, standsOut: Bool)](repeating: (.zero, false), count: many)
+    made.withUnsafeMutableBufferPointer { buffer in
+      nonisolated(unsafe) let to = buffer
+      DispatchQueue.concurrentPerform(iterations: (many + part - 1) / part) { p in
+        for v in p * part..<min(many, (p + 1) * part) where all.first[v] < all.first[v + 1] {
+          var look = R3.zero, sum = SIMD3<Double>.zero, x = SIMD3<Double>(1e-3, 0, 0), y = SIMD3<Double>(0, 1e-3, 0), z = SIMD3<Double>(0, 0, 1e-3)
+          for i in all.first[v]..<all.first[v + 1] {
+            let t = Int(all.corners[Int(i)]) / 3, k = Int(all.corners[Int(i)]) % 3, own = all.triangles[t], at = all.places[v]
+            let a = normalize(all.places[Int(own[(k + 1) % 3])] - at), b = normalize(all.places[Int(own[(k + 2) % 3])] - at)
+            let angle = acos(max(-1, min(1, dot(a, b)))), n = SIMD3<Double>(all.looks[t]), share = Double(angle) * n
+            look += all.looks[t] * angle
+            sum += share
+            x += n.x * share
+            y += n.y * share
+            z += n.z * share
+          }
+          let size = length(look)
+          look = size > 1e-6 ? look / size : all.looks[Int(all.corners[Int(all.first[v])]) / 3]
+          let falls = all.ways(from: v).map { dot($0, look) }, standsOut = isClosed ? falls.min()! < -flat : falls.contains { abs($0) > flat } || all.isOpen(at: v)
+          let out = R3(simd_double3x3(x, y, z).inverse * sum), far = length(out)
+          to[v] = (R4(far > 4 ? out * (4 / far) : out, isClosed && standsOut ? thickness(all, v, look, center, nodes, order) : 0), standsOut)
+        }
+      }
+    }
+    return made
+  }
+  /// How far it is from a corner through the thing to its other side, against the way that the surface looks. At most a metre.
+  private static func thickness(_ all: Welded, _ v: Int, _ look: R3, _ center: R3, _ nodes: [R4], _ order: [Int32]) -> Float {
+    let from = all.places[v] - center, way = -look, over = 1 / R3(way.x == 0 ? 1e-20 : way.x, way.y == 0 ? 1e-20 : way.y, way.z == 0 ? 1e-20 : way.z)
+    var least: Float = 1, at = 0
+    while at < nodes.count {
+      let low = nodes[at], high = nodes[at + 1], a = (R3(low.x, low.y, low.z) - from) * over, b = (R3(high.x, high.y, high.z) - from) * over
+      let enters = max(0, simd_reduce_max(simd_min(a, b))), leaves = min(least, simd_reduce_min(simd_max(a, b)))
+      guard enters <= leaves else { at = 2 * Int(low.w.bitPattern); continue }
+      at += 2
+      let leaf = high.w.bitPattern
+      for i in Int(leaf >> 3)..<Int(leaf >> 3) + Int(leaf & 7) {
+        let own = all.triangles[Int(order[i])]
+        guard own.x != Int32(v), own.y != Int32(v), own.z != Int32(v) else { continue }
+        let p = all.places[Int(own.x)] - center, u = all.places[Int(own.y)] - center - p, w = all.places[Int(own.z)] - center - p, h = cross(way, w), d = dot(u, h)
+        guard abs(d) > 1e-20 else { continue }
+        let r = from - p, x = dot(r, h) / d, k = cross(r, u), y = dot(way, k) / d, far = dot(w, k) / d
+        if x >= -1e-5, y >= -1e-5, x + y <= 1 + 1e-5, far > 1e-6, far < least { least = far }
+      }
+    }
+    return least
   }
 }
 

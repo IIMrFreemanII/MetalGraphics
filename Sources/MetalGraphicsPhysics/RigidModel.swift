@@ -154,6 +154,40 @@ public struct RigidRope: Codable, Equatable, Sendable {
   }
 }
 
+/// What makes a thing cloth: each point of its mesh goes its own way, held by the threads between them (`BodyCloth`). It falls over things, folds, and hangs from what holds it.
+public struct RigidCloth: Codable, Equatable, Hashable, Sendable {
+  /// Points of it that something holds.
+  public struct Pin: Codable, Equatable, Hashable, Sendable {
+    /// Which they are: a side as it lies in the scene (`sides`), its `corners`, those at a side (`top corners`), its `rim`, those `near` what holds them, or a group of its points by its name, as an
+    /// operation picks them. Found where the timeline begins, whatever the mesh is like then.
+    public var points: String
+    /// What holds them. None: they stay in their place, as if they were nailed there.
+    public var target: UUID?
+    /// How far from the surface of that they are at most, in metres, when they are those `near` it. None: `Pin.near`.
+    public var within: Float?
+    public init(_ points: String, to target: UUID? = nil, within: Float? = nil) { (self.points, self.target, self.within) = (points, target, within) }
+
+    public var name: String { points.trimmingCharacters(in: .whitespaces) }
+    /// Whether what holds them says which they are.
+    public var isNear: Bool { name == "near" }
+    public static let near: Float = 0.02
+    /// The sides of the scene and the ways to them.
+    public static let sides: [(name: String, way: SIMD3<Float>)] = [("top", [0, 1, 0]), ("bottom", [0, -1, 0]), ("left", [-1, 0, 0]), ("right", [1, 0, 0]), ("front", [0, 0, 1]), ("back", [0, 0, -1])]
+  }
+  public var fabric: ClothSettings
+  /// Of two that name the same point the first one holds it.
+  public var pins: [Pin]
+  /// How many seconds are worked out before the first picture, while all else stands still, so that it hangs or lies there already.
+  public var settles: Float
+  public init(fabric: ClothSettings = .cotton, pins: [Pin] = [], settles: Float = 0) { (self.fabric, self.pins, self.settles) = (fabric, pins, settles) }
+
+  /// The most seconds that it can take to settle.
+  public static let longest: Float = 60
+  var isValid: Bool {
+    fabric.isValid && (0...Self.longest).contains(settles) && pins.count <= 64 && pins.allSatisfy { (1...200).contains($0.points.count) && (0...100).contains($0.within ?? 0) }
+  }
+}
+
 public struct RigidSettings: Codable, Equatable, Sendable {
   public var proxy: RigidProxy = .automatic
   public var mass: Float
@@ -170,6 +204,8 @@ public struct RigidSettings: Codable, Equatable, Sendable {
   public var pieces: Bool?
   /// Makes it a rope along its curve. Then `mass` says only that it is loose: what it weighs goes by its length. Whoever makes the bodies does it, by `BodyRope`.
   public var rope: RigidRope?
+  /// Makes it cloth. Then `mass` says only that it is loose, and `friction` nothing: its fabric has a weight and a grip. Whoever makes the bodies does it, by `BodyCloth`.
+  public var cloth: RigidCloth?
   public init(mass: Float = 1) { (self.mass, rolling) = (mass, mass > 0 ? 0.01 : 0) }
 
   public func validate() throws {
@@ -177,6 +213,7 @@ public struct RigidSettings: Codable, Equatable, Sendable {
       (0...1).contains(restitution), (0...1).contains(rolling ?? 0),
       bond.map({ mass > 0 && $0.isValid }) ?? true,
       rope.map({ mass > 0 && $0.isValid && bond == nil && pieces == nil && joints.isEmpty }) ?? true,
+      cloth.map({ mass > 0 && $0.isValid && bond == nil && pieces == nil && rope == nil && joints.isEmpty }) ?? true,
       length(velocity) <= 10000, length(angular) <= 1000, proxy != .plane || mass == 0,
       joints.allSatisfy(\.isValid),
       impulses.allSatisfy({
@@ -192,11 +229,14 @@ public struct RigidBody: Sendable {
   public var position: SIMD3<Float>
   public var rotation: simd_quatf
   public var settings: RigidSettings
+  /// What cloth meets in place of a convex shape.
+  public var cover: BodyCover?
   public init(
     id: UUID = UUID(), shape: RigidShape, position: SIMD3<Float> = .zero,
     rotation: simd_quatf = simd_quatf(real: 1, imag: .zero),
-    settings: RigidSettings = RigidSettings()
+    settings: RigidSettings = RigidSettings(), cover: BodyCover? = nil
   ) {
+    self.cover = cover
     self.id = id
     self.shape = shape
     self.position = position

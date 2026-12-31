@@ -54,11 +54,11 @@ final class VehicleGuestTests: XCTestCase {
       return -(try guest.motion(at: tick)).speed.z
     }
   }
-  private func drive(_ car: SceneObject, _ bodies: [RigidBody], ties: [BodyTie] = [], duration: Int = 720, driven: [Int] = []) throws -> Drive {
+  private func drive(_ car: SceneObject, _ bodies: [RigidBody], ties: [BodyTie] = [], duration: Int = 720, driven: [Int] = [], cloths: [BodyCloth] = []) throws -> Drive {
     let around = SceneSurroundings(of: car, in: [car, thing("held", [0, 50, 0], held)], BodySettings())
     let pose = try AssemblyPose(car.assembly!, root: car, among: around), guest = try XCTUnwrap(VehicleGuest(pose))
     let all = [body(.plane, .zero, 0)] + bodies, numbers = Array(all.count..<all.count + guest.bodies.count)
-    return Drive(root: car, pose: pose, guest: guest, world: try BodyWorld(all + guest.bodies, ties: ties, duration: duration, driven: driven, guests: [guest.guest(numbers, passes: [0], among: all + guest.bodies)]))
+    return Drive(root: car, pose: pose, guest: guest, world: try BodyWorld(all + guest.bodies, ties: ties, duration: duration, driven: driven, guests: [guest.guest(numbers, passes: [0], among: all + guest.bodies)], cloths: cloths))
   }
   private func wall(_ long: Int, _ high: Int, z: Float, mass: Float = 3.9) -> [RigidBody] {
     let half = V(0.125, 0.0325, 0.06)
@@ -101,6 +101,10 @@ final class VehicleGuestTests: XCTestCase {
     XCTAssertTrue(SceneSurroundings.goesAmong(bodies, [car, rope]))
     XCTAssertEqual(SceneSurroundings.loose(in: [car, free, rope]), [])
     XCTAssertEqual(SceneSurroundings.loose(in: [car, free, thing("other", [2, 1, 0]) { $0.rope = RigidRope() }]), [free.id])
+    // Nor cloth.
+    let sheet = thing("sheet", [2, 1, 0]) { $0.cloth = RigidCloth(pins: [.init("top", to: free.id)]) }
+    XCTAssertTrue(SceneSurroundings.goesAmong(bodies, [car, sheet]))
+    XCTAssertEqual(SceneSurroundings.loose(in: [car, free, sheet]), [])
     // Stones that are strewn fall when the stone does, whatever they lie on.
     let stone = thing("stone", [3, 1, 0]), post = thing("post", [4, 0, 0]) { $0.mass = 0 }
     var places = CopyPlaces(), hill = SceneObject(shape: .cube, name: "hill")
@@ -127,6 +131,33 @@ final class VehicleGuestTests: XCTestCase {
     bare.assembly = try AssemblyInstance(AssemblyDefinition(source: "", recipe: ChassisRecipeTests.car(.init(speed: 14))))
     XCTAssertFalse(SceneSurroundings.goesAmong(bodies, [bare, free, brick]))
     XCTAssertEqual(SceneSurroundings.loose(in: [bare, free, brick], bodies), [free.id])
+  }
+  /// A curtain that it drives through lies on all of it that shows, its wheels too, and not on what it bumps into other things with.
+  func testACurtainLiesOnAllOfIt() throws {
+    let wide = 41, high = 17, gap: Float = 0.06
+    let points = (0..<wide * high).map { V(gap * (Float($0 % wide) - 20), 1.1 - gap * Float($0 / wide), 2.5) }
+    let triangles = (0..<(wide - 1) * (high - 1)).flatMap { k -> [SIMD3<UInt32>] in
+      let a = UInt32(k / (wide - 1) * wide + k % (wide - 1)), b = a + UInt32(wide)
+      return [[a, b, a + 1], [a + 1, b, b + 1]]
+    }
+    let drive = try drive(vehicle(), [], cloths: [BodyCloth(points: points, triangles: triangles, pins: (0..<wide).map { ClothPin($0) })])
+    func frame(_ tick: Int) throws -> RigidPose { try drive.world.evaluate(at: tick).bodies[drive.world.guests[0].bodies[0]] }
+    let still = try frame(0), cube = (0..<8).map { V($0 & 1 == 0 ? -0.5 : 0.5, $0 & 2 == 0 ? -0.5 : 0.5, $0 & 4 == 0 ? -0.5 : 0.5) }
+    drive.pose.evaluate(drive.root.transform, tick: 0)
+    // Its parts, as they lie to its frame before its wheels turn.
+    let parts = drive.pose.objects.flatMap { o -> [V] in
+      (o.mesh?.positions ?? cube).map {
+        let p = o.transform.matrix * SIMD4($0, 1)
+        return still.rotation.inverse.act(V(p.x, p.y, p.z) - still.position)
+      }
+    }
+    func front(_ tick: Int) throws -> Float { let now = try frame(tick); return parts.map { (now.position + now.rotation.act($0)).z }.min()! }
+    let tick = try XCTUnwrap(try (0..<240).first { try front($0) < 2 }), now = try front(tick), cloth = try drive.world.points(of: 0, at: tick).map(\.z).min()!
+    print("MEASURED at tick \(tick) its parts come to \(now) m, its frame to \(-(try drive.front(tick))) m and the curtain to \(cloth) m")
+    XCTAssertGreaterThan(abs(now + (try drive.front(tick))), 0.1)
+    // It is thrown a little ahead.
+    XCTAssertLessThan(cloth, now + 0.002)
+    XCTAssertGreaterThan(cloth, now - 0.05)
   }
   /// What falls beside it lies as high as it stands itself, however it is placed. When it begins on something that is marked as ground, there is only a floor far below.
   func testWhereItsLevelGroundIs() throws {

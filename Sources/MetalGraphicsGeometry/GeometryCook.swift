@@ -151,7 +151,7 @@ public final class GeometryCook: Sendable {
     // Numbers first, from the start on; then only what comes after the last results that are still there.
     var numbers = [String: Int]()
     for step in steps {
-      var start = step.node.kind == .object ? startKey : ""
+      var start = step.node.kind == .object ? startKey : step.node.kind.seesStretch ? frame.stretch.map { "\($0)" } ?? "" : ""
       if step.node.kind.copies {
         let found = Result {
           var all = [String: CopyModel]()
@@ -521,6 +521,7 @@ extension OperationKind {
     case .remesh: try x.mesh.remeshed(x)
     case .shell: try x.mesh.shelled(x)
     case .quads: try x.mesh.inQuads(x)
+    case .triangles: try x.mesh.inTriangles(x)
     case .fracture: try x.mesh.fractured(x, marks: marks)
     case .unwrap: try x.mesh.unwrapped(x)
     case .project: try x.mesh.projected(x)

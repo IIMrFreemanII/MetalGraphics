@@ -64,6 +64,17 @@ or not. Rods that land askew no longer go into the floor.
 
 **Breaking:** `RigidJointKind` has the new cases `cone` and `spring`, which a `switch` over it has to name.
 
+### Cloth
+
+`BodyCloth` in a `BodyWorld` is a surface that hangs from what holds it, folds, blows in the wind, and lies on solid things and on itself: `BodyWorld(…, cloths:)`, `points(of:at:)`. 10,000 points take 3 to 4 ms a tick on an M4 Max. `RigidSettings.cloth`
+(`RigidCloth`: a fabric, pins, how long it settles first) makes an object cloth, `ObjectCloth` shows it, and `ClothSettings` has silk, cotton, denim, wool, leather and rubber ready. The new operation **Triangles** lays the even triangles that it needs.
+`BodyCover` tells cloth what a thing is really like whose body is only a coarse hull, `HullMesh` makes such a hull of many points, and `RigidShape` and what is there already stay as they are. A scene that has cloth is saved with version 23.
+What hangs on a thing that jumps, ropes and crates too, now goes along with the jump. [docs/Physics.md](docs/Physics.md#cloth), [docs/Operations.md](docs/Operations.md).
+
+**Fixed:** with `SceneDrawOptions.blends` samples now add up where something bends as well. Pictures of pieces that fly apart, taken with an open shutter, had only their last sample.
+
+**Breaking:** `OperationKind` has the new case `triangles`, which a `switch` over it has to name.
+
 ### Skies by the hour, studios and lamps with a size
 
 A sky can be worked out from a few numbers and is kept in the scene as these: `StudioWorld.make(_:)` with `.studio(StudioSky)`, a list of soft boxes and dark cards in a dim room, or `.day(DaySky)`
