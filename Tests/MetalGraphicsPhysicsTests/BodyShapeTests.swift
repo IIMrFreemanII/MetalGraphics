@@ -24,15 +24,17 @@ final class BodyShapeTests: XCTestCase {
 
   // MARK: triangles
 
-  /// A ball let go beside the middle of a bowl comes to rest at its lowest place.
+  /// A ball let go beside the middle of a bowl comes to rest at its lowest place, but for 3 mm: what rests is 0.2 mm in, and the lowest ring slopes by only 1.4°, so there it touches the bowl all around.
   func testABallInABowl() throws {
     let bowl = Form.bowl(0.15, 0.01, 32, 64), ball: Float = 0.03
-    let world = try world([try bowl.body(), body(.sphere(ball), [0.08, 0.08, 0.02], 0.2)], duration: 4800)
-    let rest = try world.body(1, at: 4800)
-    XCTAssertLessThan(length(rest.velocity), 1e-3)
-    XCTAssertLessThan(length(SIMD2(rest.position.x, rest.position.z)), 0.002)
-    XCTAssertEqual(rest.position.y, ball, accuracy: 0.002)
-    XCTAssertLessThan(try deepest(world, stride(from: 1, through: 4800, by: 60)), 0.001)
+    for start in [V(0.08, 0.08, 0.02), [0.064, 0.08, 0.066], [-0.034, 0.08, -0.053]] {
+      let world = try world([try bowl.body(), body(.sphere(ball), start, 0.2)], duration: 3600)
+      let rest = try world.body(1, at: 3600)
+      XCTAssertLessThan(length(rest.velocity), 1e-3, "\(start)")
+      XCTAssertLessThan(length(SIMD2(rest.position.x, rest.position.z)), 0.003, "\(start)")
+      XCTAssertEqual(rest.position.y, ball, accuracy: 0.0005, "\(start)")
+      XCTAssertLessThan(try deepest(world, stride(from: 1, through: 3600, by: 60)), 0.001, "\(start)")
+    }
   }
 
   /// What slides or rolls over a floor of many triangles goes as it does over one of a single plane: it does not catch on the edges between them.
@@ -76,7 +78,8 @@ final class BodyShapeTests: XCTestCase {
   func testNothingGoesThrough() throws {
     let sheet = try Form.sheet(6, 24).body(), plate = try Form.box([3, 0.004, 3]).body()
     for (name, wall, half) in [("a sheet", sheet, Float(0)), ("a plate", plate, 0.004)] {
-      for (what, shape, reach) in [("a ball", RigidShape.sphere(0.03), Float(0.03)), ("a crate", .box(half: [0.05, 0.03, 0.04]), 0.03), ("a stone", stone, 0.05), ("a capsule", .capsule(radius: 0.02, halfLength: 0.05), 0.02)] {
+      // The capsule that comes down on one end turns by more than half a turn a tick from there: its other end may be in for that long, but not its middle.
+      for (what, shape, reach) in [("a ball", RigidShape.sphere(0.03), Float(0.03)), ("a crate", .box(half: [0.05, 0.03, 0.04]), 0.03), ("a stone", stone, 0.05), ("a capsule", .capsule(radius: 0.02, halfLength: 0.05), 0.008)] {
         for side: Float in [1, -1] {
           for (way, turn) in [(V(0, -60, 0), simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)), (V(20, -56, 3), simd_quatf(angle: 0.7, axis: normalize([1, 2, 3])))] {
             let start = body(shape, V(-0.3, 1.37, 0.011) * [1, side, 1], 0.5, turned: turn) { $0.velocity = way * V(1, side, 1) }
@@ -148,8 +151,8 @@ final class BodyShapeTests: XCTestCase {
     XCTAssertEqual(points.count, 28)
     for i in 2..<bodies.count {
       let end = try world.body(i, at: 960)
-      // Balls roll away over the ground.
-      XCTAssertLessThan((i - 2) % 4 == 0 ? abs(end.velocity.y) : length(end.velocity), 0.3, "\(i)")
+      // What is round rolls away over the ground.
+      XCTAssertLessThan((i - 2) % 4 == 0 || (i - 2) % 4 == 3 ? abs(end.velocity.y) : length(end.velocity), 0.3, "\(i)")
       XCTAssertGreaterThan(end.position.y, -0.18 + 0.03, "\(i)")
       // The nearest step is beneath it.
       if abs(end.position.z) < 0.95, end.position.x > 0, end.position.x < 1.8 { XCTAssertGreaterThan(stairs.distance(end.position), 0.035, "\(i): \(end.position)") }

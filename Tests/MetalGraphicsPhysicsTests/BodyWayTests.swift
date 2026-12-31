@@ -150,19 +150,21 @@ final class BodyWayTests: XCTestCase {
   }
   /// What hangs on something that moves goes with it, and a chain on it as well.
   func testTheyPullWhatHangsOnThem() throws {
-    let hook = Scenes.body(.sphere(0.05), [0, 3, 0], 0)
-    let upper = Scenes.body(cube, [0, 2.5, 0]) { $0.joints = [RigidJoint(target: hook.id, kind: .ball, anchor: [0, 0.5, 0])] }
-    let lower = Scenes.body(cube, [0, 2, 0]) { $0.joints = [RigidJoint(target: upper.id, kind: .ball, anchor: [0, 0.25, 0], otherAnchor: [0, -0.25, 0])] }
-    // Two metres to the side in two seconds, then it stands.
-    func way(_ tick: Int) -> BodyPlace { let t = min(1, Float(tick) / 240); return BodyPlace([2 * t * t * (3 - 2 * t), 3, 0]) }
-    let world = try world([Scenes.floor, upper, lower, hook], ways: [way])
-    var most: Float = 0
-    for tick in stride(from: 0, through: 720, by: 5) {
-      let f = try world.evaluate(at: tick), a = f.bodies[1], b = f.bodies[2]
-      most = max(most, distance(a.position + a.rotation.act([0, 0.5, 0]), way(tick).position), distance(b.position + b.rotation.act([0, 0.25, 0]), a.position + a.rotation.act([0, -0.25, 0])))
+    for linked in [true, false] {
+      let hook = Scenes.body(.sphere(0.05), [0, 3, 0], 0)
+      let upper = Scenes.body(cube, [0, 2.5, 0]) { $0.joints = [RigidJoint(target: hook.id, kind: .ball, anchor: [0, 0.5, 0])] }
+      let lower = Scenes.body(cube, [0, 2, 0]) { $0.joints = [RigidJoint(target: upper.id, kind: .ball, anchor: [0, 0.25, 0], otherAnchor: [0, -0.25, 0])] }
+      // Two metres to the side in two seconds, then it stands.
+      func way(_ tick: Int) -> BodyPlace { let t = min(1, Float(tick) / 240); return BodyPlace([2 * t * t * (3 - 2 * t), 3, 0]) }
+      let world = try world([Scenes.floor, upper, lower, hook], ways: [way], linked: linked)
+      var most: Float = 0
+      for tick in stride(from: 0, through: 720, by: 5) {
+        let f = try world.evaluate(at: tick), a = f.bodies[1], b = f.bodies[2]
+        most = max(most, distance(a.position + a.rotation.act([0, 0.5, 0]), way(tick).position), distance(b.position + b.rotation.act([0, 0.25, 0]), a.position + a.rotation.act([0, -0.25, 0])))
+      }
+      XCTAssertLessThan(most, 0.002)
+      XCTAssertGreaterThan(try world.body(2, at: 300).position.x, 1.2)
     }
-    XCTAssertLessThan(most, 0.002)
-    XCTAssertGreaterThan(try world.body(2, at: 300).position.x, 1.2)
   }
   /// A ball that rolls lies as deep as one that rests, however fast it is, and is held back by what `rolling` says and by nothing else.
   func testWhatRolls() throws {

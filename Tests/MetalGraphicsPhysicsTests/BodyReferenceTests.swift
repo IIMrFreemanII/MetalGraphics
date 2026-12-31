@@ -5,17 +5,18 @@ import simd
 
 /// Solid bodies on the GPU against the same sums in Swift (`BodyReference`): a compiler that loses a write, a barrier that is missing or a wrong buffer shows as two places.
 ///
-/// But for the heap no scene is on the edge between two outcomes: where one rounding error decides which way something falls, the two would say nothing about each other.
+/// But for the heap no scene is on the edge between two outcomes: where one rounding error decides which way something falls, the two would say nothing about each other. Joints that are solved all at once are not
+/// in it: `linked: false` is how worlds from before there were such did it, whose bits have to stay.
 final class BodyReferenceTests: XCTestCase {
   private let cube: RigidShape = .box(half: [0.1, 0.1, 0.1])
 
   /// Runs both, and compares the counted numbers of the first tick in which something touches, and every body where it is at the end.
   @discardableResult
-  private func together(_ bodies: [RigidBody], gravity: V = [0, -9.81, 0], ticks: Int = 60, steps: Int = 4, within: Float = 1e-4, ways: [(Int) -> BodyPlace] = [], _ each: (BodyReference) -> Void = { _ in },
-                        file: StaticString = #filePath, line: UInt = #line) throws -> (reference: BodyReference, world: BodyWorld) {
-    let world = try world(bodies, gravity: gravity, duration: ticks, steps: steps, ways: ways), end = try world.evaluate(at: ticks)
+  private func together(_ bodies: [RigidBody], gravity: V = [0, -9.81, 0], ticks: Int = 60, steps: Int = 4, within: Float = 1e-4, ways: [(Int) -> BodyPlace] = [], linked: Bool = true,
+                        _ each: (BodyReference) -> Void = { _ in }, file: StaticString = #filePath, line: UInt = #line) throws -> (reference: BodyReference, world: BodyWorld) {
+    let world = try world(bodies, gravity: gravity, duration: ticks, steps: steps, ways: ways, linked: linked), end = try world.evaluate(at: ticks)
     let start = DispatchTime.now().uptimeNanoseconds
-    var reference = BodyReference(try BodyInput(bodies), gravity: gravity, steps: steps), met = false
+    var reference = BodyReference(try BodyInput(bodies, linked: linked), gravity: gravity, steps: steps), met = false
     for tick in 1...ticks {
       reference.tick(zip(world.driven, ways).map { BodyLead($0, from: $1(tick - 1), to: $1(tick)) })
       each(reference)
@@ -51,9 +52,20 @@ final class BodyReferenceTests: XCTestCase {
     let hull = RigidShape.convex(fitting: points, corners: 16)
     guard case .convex(let corners) = hull else { return XCTFail() }
     XCTAssertTrue((12...20).contains(corners.count), "\(corners.count)")
-    try together([Scenes.floor, Scenes.body(.sphere(0.1), [0, 0.3, 0]), Scenes.body(.capsule(radius: 0.05, halfLength: 0.1), [1, 0.3, 0]),
-                  Scenes.body(.capsule(radius: 0.05, halfLength: 0.1), [2, 0.2, 0], turned: lying), Scenes.body(cube, [3, 0.25, 0]),
-                  Scenes.body(cube, [4, 0.3, 0], turned: askew), Scenes.body(hull, [5, 0.3, 0], turned: simd_quatf(angle: 0.15, axis: [1, 0, 0]))])
+    for linked in [true, false] {
+      try together([Scenes.floor, Scenes.body(.sphere(0.1), [0, 0.3, 0]), Scenes.body(.capsule(radius: 0.05, halfLength: 0.1), [1, 0.3, 0]),
+                    Scenes.body(.capsule(radius: 0.05, halfLength: 0.1), [2, 0.2, 0], turned: lying), Scenes.body(cube, [3, 0.25, 0]),
+                    Scenes.body(cube, [4, 0.3, 0], turned: askew), Scenes.body(hull, [5, 0.3, 0], turned: simd_quatf(angle: 0.15, axis: [1, 0, 0]))], linked: linked)
+    }
+  }
+  /// Rods that come down askew, spinning, on the floor and across each other.
+  func testRods() throws {
+    func rod(_ at: V, _ lean: Float, _ spin: Float = 0) -> RigidBody {
+      Scenes.body(.capsule(radius: 0.04, halfLength: 0.4), at, 2, turned: simd_quatf(angle: lean, axis: [0, 0, 1])) { $0.angular = [0, 0, spin] }
+    }
+    let across = Scenes.body(.capsule(radius: 0.05, halfLength: 0.5), [6, 0.05, 0], 5, turned: simd_quatf(angle: .pi / 2, axis: [1, 0, 0]))
+    let (_, world) = try together([Scenes.floor, rod([0, 0.6, 0], 1), rod([2, 0.7, 0], 1.45), rod([4, 0.6, 0], 0.8, 8), across, rod([6.1, 0.4, 0], 1.5)], within: 5e-4)
+    XCTAssertLessThan(try (1...60).map { try world.evaluate(at: $0).penetration }.max()!, 0.002)
   }
   func testAStack() throws { try together(Scenes.stack(5)) }
   func testAStackInEightSteps() throws { try together(Scenes.stack(5), steps: 8) }
@@ -126,7 +138,7 @@ final class BodyReferenceTests: XCTestCase {
     // And two that hang one on the other, so that there are two colours.
     let upper = Scenes.body(cube, [0.5, 2, 3]) { $0.joints = [RigidJoint(target: anchor.id, kind: .ball, anchor: [-0.5, 0, -3])] }
     let lower = Scenes.body(cube, [1, 2, 3]) { $0.joints = [RigidJoint(target: upper.id, kind: .hinge, anchor: [-0.25, 0, 0], otherAnchor: [0.25, 0, 0])] }
-    try together(posts + things + [anchor, upper, lower])
+    try together(posts + things + [anchor, upper, lower], linked: false)
   }
   func testAGroupThatHolds() throws {
     let tipped = simd_quatf(angle: 0.35, axis: [0, 0, 1])

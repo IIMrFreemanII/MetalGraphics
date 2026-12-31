@@ -75,15 +75,18 @@ extension PolyMesh {
   }
 
   /// Triangles with normals that are smooth but where an edge shows.
-  public func drawn() -> DrawnMesh {
+  public func drawn() -> DrawnMesh { drawnFrom().mesh }
+  /// The same, with the point that each vertex is at.
+  public func drawnFrom() -> (mesh: DrawnMesh, points: [Int32]) {
     let topology = PolyTopology(self)
     let area = (0..<faceCount).map(areaVector), own = columns[Self.shading]?.values
     let first = shaded(topology, area, own)
     var normal = [SIMD3<Float>](repeating: .zero, count: corners.count)
     for c in corners.indices { normal[Int(first[c])] += area[Int(topology.faceOf[c])] }
 
-    var out = DrawnMesh()
+    var out = DrawnMesh(), points = [Int32]()
     out.positions.reserveCapacity(pointCount)
+    points.reserveCapacity(pointCount)
     let picture = columns[Self.uv]?.values
     // The vertices of each shaded point, as a chain: more than one where the UV has a seam.
     var chain = [Int32](repeating: -1, count: corners.count), after = [Int32]()
@@ -98,6 +101,7 @@ extension PolyMesh {
         v = Int32(out.positions.count)
         let n = normal[r], length = simd_length(n)
         out.positions.append(positions[Int(corners[c])])
+        points.append(corners[c])
         out.normals.append(said ?? (length > 0 && length.isFinite ? n / length : [0, 1, 0]))
         out.uv.append(uv)
         after.append(chain[r])
@@ -126,7 +130,7 @@ extension PolyMesh {
       }
     }
     if !cut { out.inner = [] }
-    return out
+    return (out, points)
   }
 
   /// The mesh of what was drawn: vertices at one place become one point, triangles that are parts of a face that face again, and

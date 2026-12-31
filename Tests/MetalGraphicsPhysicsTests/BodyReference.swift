@@ -324,22 +324,30 @@ struct BodyReference {
         let h = pull.w, ahead = how == .apart ? 0.5 * h : 0, da = Self.between(state[n + i], before[n + i]), db = Self.between(state[n + j], before[n + j])
         let ma = state[i].three - before[i].three, mb = state[j].three - before[j].three
         // How the points go along is seen as it begins.
-        let spins = row.goes == 1 ? ahead * a.w : .zero, slips = state[i].three - state[j].three + ahead * (a.v - b.v)
+        let ends = input.ends && row.goes > 1, spins = row.goes == 1 || ends ? ahead * a.w : .zero, spinsB = ends && row.goes > 2 ? ahead * b.w : .zero, slips = state[i].three - state[j].three + ahead * (a.v - b.v)
+        /// What turns of the arm to where something round is touched: the way to the middle of its curve.
+        func core(_ thing: UInt32, _ owner: Int, _ arm: R3, _ u: R3) -> R3 {
+          let t = Int(thing), at = before[t].three - before[owner].three, form = input.dims[t]
+          if form.y <= 0 { return at }
+          let axis = Self.turn(before[n + t], R3(0, 1, 0))
+          return at + axis * simd_clamp(dot(arm - at + form.x * u, axis), -form.y, form.y)
+        }
         // Each point moves the others: when that is much it goes over them once more, and when something comes down fast until it is even.
         for round in 0..<(row.goes > 0 ? 16 : 2) {
           var most: Float = 0, changed: Float = 0, all: Float = 0
           for k in row.points.indices {
             let x = row.points[k].ra, f = row.points[k].push
             var ra = x.three, rb = row.points[k].rb.three
-            let ta = row.goes > 1 ? ra : Self.turn(da, ra), tb = row.goes > 2 ? rb : Self.turn(db, rb)
+            let coreA = ends ? core(row.number >> 16, i, ra, u) : ra, coreB = ends && row.goes > 2 ? core(row.number & 0xffff, j, rb, -u) : rb
+            let ta = row.goes > 1 && !ends ? ra : ra + Self.turn(da, coreA) - coreA, tb = row.goes > 2 && !ends ? rb : rb + Self.turn(db, coreB) - coreB
             let gap = x.w + dot(u, (ma + ta - ra) - (mb + tb - rb))
             if row.goes > 0 {
               // It pushes where the point is by the middle of the step.
-              ra = ta + cross(spins, ta)
-              if row.goes < 3 { rb = slips + ra }
+              ra = ta + cross(spins, ends ? Self.turn(da, coreA) : ta)
+              if row.goes < 3 { rb = slips + ra } else if ends { rb = tb + cross(spinsB, Self.turn(db, coreB)) }
             }
             var back: Float = 0, share: Float = 1, keep: Float = 0
-            if gap > 0 { back = gap / h } else if how == .apart { back = max(soft.x * min(0, gap + 0.0002), -soft.w); share = soft.y; keep = soft.z }
+            if gap > (input.ends ? 1e-6 : 0) { back = gap / h } else if how == .apart { back = max(soft.x * min(0, gap + 0.0002), -soft.w); share = soft.y; keep = soft.z }
             let to = max(0, f.w - share * (dot(u, Self.speedAt(a, b, ra, rb)) + back) / Self.gives(a, b, ra, rb, u) - keep * f.w)
             Self.push(&a, &b, ra, rb, (to - f.w) * u)
             // Friction: against the way it slides, but no more than its share of what presses.

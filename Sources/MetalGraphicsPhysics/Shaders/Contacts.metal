@@ -262,13 +262,15 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
     a.p=travel*time;
     r=apart(a,b);
   }
-  if(r.gap>NEAR+swing) return;
+  // Scenes from before there were ropes leave out here what falls and turns at once and comes down with one end before the tick is over.
+  if(w.grid.w<=1 && r.gap>NEAR+swing) return;
 
   float3 N=r.n,t=beside(N),u=cross(N,t);
   float moved=dot(N,travel)*time;
   Spots all;
   all.count=0;
   all.most=NEAR+swing+max(0.0f,-dot(N,travel))*(1-time);
+  if(w.grid.w>1) all.most*=1+TIPS;
   if(b.kind==PLANE) {
     float z=dot(N,b.p);
     if(a.kind!=BALL) for(uint k=0;k<a.points;k++) {
@@ -288,14 +290,21 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
     }
   } else if(b.kind>=BOX && a.kind!=BALL) meet(a,b,N,t,u,all);
   // Only what touches now, or will within this tick.
-  float least=FAR;
+  float least=FAR,tips=0;
   uint many=0;
+  // What comes down with one end first comes down the harder with the other.
+  if(w.grid.w>1) for(uint k=0;k<all.count;k++) {
+    float4 x=all.at[k];
+    float3 p=t*x.x+u*x.y+N*x.z;
+    float closing=-dot(N,va+cross(wa,p-a.p+armA)-vb-cross(wb,p-b.p+armB))*dt;
+    if(x.w-moved<=NEAR+max(0.0f,closing)) tips=max(tips,TIPS*closing);
+  }
   for(uint k=0;k<all.count;k++) {
     float4 x=all.at[k];
     float3 p=t*x.x+u*x.y+N*x.z;
     float closing=-dot(N,va+cross(wa,p-a.p+armA)-vb-cross(wb,p-b.p+armB))*dt;
     least=min(least,x.w);
-    if(x.w-moved<=NEAR+max(0.0f,closing)) all.at[many++]=x;
+    if(x.w-moved<=NEAR+max(0.0f,closing+tips)) all.at[many++]=x;
   }
   all.count=many;
   if(many==0 || least>r.gap+0.5f*NEAR) {
@@ -412,6 +421,14 @@ kernel void bodyMeet(constant World& w [[buffer(0)]],device const float4* s [[bu
     marks[row].b[at]=half4(float4(b.kind==PLANE ? float3(0) : inB/reachB,0));
     deepest=max(deepest,-gap);
     if(gap<-NEAR) sunk++;
+    if(bounce>0 && fast<-0.7f) bounces=true;
+  }
+  // In scenes since there were ropes each of them by itself, by how long it takes to get there.
+  if(w.grid.w>1) for(uint k=0;k<count;k++) {
+    uint row=k<first ? place : place+1,at=k<first ? k : k-first;
+    float gap=arms[row].ra[at].w-room,v=dot(N,va+cross(wa,arms[row].ra[at].xyz)-vb-cross(wb,arms[row].rb[at].xyz)),part=gap>0 ? min(1.0f,gap/max(-v*dt,1e-9f)) : 0.0f;
+    float fast=v-(1-part)*dot(N,fallA-fallB);
+    arms[row].rb[at].w=fast;
     if(bounce>0 && fast<-0.7f) bounces=true;
   }
   if(goes>1) {

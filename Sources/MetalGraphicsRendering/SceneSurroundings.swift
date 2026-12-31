@@ -78,10 +78,16 @@ public struct SceneSurroundings: Equatable, Sendable {
     guard simd_length(n) > 1e-3 * long * long else { return false }
     return p.contains { abs(simd_dot($0 - a, simd_normalize(n))) > 1e-3 * long }
   }
-  /// What joints hang on.
-  private static func held(_ objects: [SceneObject]) -> Set<UUID> { objects.reduce(into: []) { all, o in o.physics?.joints.forEach { all.insert($0.target) } } }
+  /// What joints and ropes hang on.
+  private static func held(_ objects: [SceneObject]) -> Set<UUID> {
+    objects.reduce(into: []) { all, o in
+      guard let physics = o.physics else { return }
+      for joint in physics.joints { all.insert(joint.target) }
+      for end in [physics.rope?.first, physics.rope?.last] { if let target = end?.target { all.insert(target) } }
+    }
+  }
   private static func takes(_ o: SceneObject, _ held: Set<UUID>) -> Bool {
-    guard let p = o.physics, p.joints.isEmpty, p.bond == nil, !o.movesByItself, o.mesh?.copies == nil else { return false }
+    guard let p = o.physics, p.joints.isEmpty, p.bond == nil, p.rope == nil, !o.movesByItself, o.mesh?.copies == nil else { return false }
     // Its solver takes simple forms only, and each thing whole.
     return p.mass == 0 || p.pieces != true && p.proxy != .exact && !held.contains(o.id)
   }

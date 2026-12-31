@@ -140,6 +140,7 @@ extension SceneObject {
   @discardableResult public mutating func workOut(_ cook: GeometryCook = .shared, among objects: [SceneObject] = [], at node: String? = nil,
                                                   goOn: @escaping () throws -> Void = { try Task.checkCancellation() },
                                                   onStep: (_ node: String, _ place: Int, _ count: Int) -> Void = { _, _, _ in }) throws -> GeometryResult? {
+    layRope(among: objects)
     guard let operations else { return nil }
     guard !operations.isIdle, !operations.isEmpty else {
       show(operations.start)
@@ -177,11 +178,16 @@ extension SceneObject {
     try result(cook, objects, node, [id], goOn, onStep)
   }
 
+  /// What other steps give that start from another mesh, as if they were this object's; `key` says which mesh it is.
+  func result(of graph: GeometryGraph, from start: PolyMesh, key: String, _ cook: GeometryCook = .shared, among objects: [SceneObject]) throws -> GeometryResult {
+    try result(cook, objects, nil, [id], { try Task.checkCancellation() }, other: (graph, key, start))
+  }
+
   /// `path` are the objects that need this one, itself the last.
   private func result(_ cook: GeometryCook, _ objects: [SceneObject], _ node: String?, _ path: [UUID], _ goOn: @escaping () throws -> Void,
-                      _ onStep: (String, Int, Int) -> Void = { _, _, _ in }) throws -> GeometryResult {
+                      _ onStep: (String, Int, Int) -> Void = { _, _, _ in }, other: (graph: GeometryGraph, key: String, start: PolyMesh)? = nil) throws -> GeometryResult {
     guard let operations else { throw GeometryFault("\(name) has no operations.") }
-    return try cook.cook(operations.graph, startKey: startKey, at: node, goOn: goOn, onStep: onStep, other: { name in
+    return try cook.cook(other?.graph ?? operations.graph, startKey: other?.key ?? startKey, at: node, goOn: goOn, onStep: onStep, other: { name in
       let other = try self.other(name, objects, path), place = try placement(of: other)
       return OtherMesh(key: "\(other.standing(objects, path + [other.id])) \(place)") { try other.whole(cook, objects, path + [other.id], goOn).placed(by: place) }
     }, model: { name in
@@ -196,7 +202,7 @@ extension SceneObject {
         let box = made.bounds
         return CopyExtent(low: box.min, high: box.max, things: other.things(among: objects))
       })
-    }, frame: GeometryFrame(scale: transform.scale, turn: transform.turn), start: startGeometry)
+    }, frame: GeometryFrame(scale: transform.scale, turn: transform.turn), start: { try other?.start ?? startGeometry() })
   }
 
   /// How many things one copy of this object shows: itself, and all that stands on it.
@@ -271,8 +277,9 @@ extension SceneObject {
   }
 
   private func links(_ objects: [SceneObject], _ path: [UUID]) -> String? {
-    guard let used = operations?.graph.usedObjects, !used.isEmpty else { return nil }
-    return used.map { ($0.node.kind, $0.name) }.map { kind, name in
+    let rope = ropeWord(objects)
+    guard let used = operations?.graph.usedObjects, !used.isEmpty else { return rope }
+    return (rope.map { $0 + ";" } ?? "") + used.map { ($0.node.kind, $0.name) }.map { kind, name in
       do {
         if kind.copies {
           let other = try model(name, objects, path)
@@ -285,7 +292,7 @@ extension SceneObject {
     }.joined(separator: ";")
   }
 
-  /// Says what the other objects that its operations use are like and where they are, seen from this one: another word means that the
+  /// Says what the other objects that its operations use are like and where they are, seen from this one, and where its rope is tied to: another word means that the
   /// operations have to be worked out again. Nil when they use none.
   public func links(among objects: [SceneObject]) -> String? { links(objects, [id]) }
 

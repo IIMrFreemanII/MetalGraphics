@@ -20,7 +20,7 @@ There are two worlds, and both are a `SolidWorld`, so whatever carries, throws o
 |---|---|---|
 | Bodies, with those that stand for a group | 65,536 | 4,096 |
 | Way | small steps with soft contacts, all pairs of a colour at once on the GPU | rounds of pushes for whole ticks |
-| Things as they are, things that move by themselves, ties, a car among them | yes | no |
+| Things as they are, things that move by themselves, ties, ropes, joints that snap, a car among them | yes | no |
 | Drives, pads (a robot's hand) | no | yes: a workcell keeps it |
 | For | every new scene | scenes saved before there was a choice (`RenderScene.bodies` is nil) |
 
@@ -34,12 +34,12 @@ kind of GPU.
   touch the larger counts, so a floor begins with 0.
 - **Steps.** A tick is 4 small steps, or 8 or 16 (`BodyWorld.choices`). More carry heavier things on lighter ones: 800 kg on nine crates of 8 kg stand with 8. They cost more: see below.
 - **A tick** finds what may touch in a grid of cells with a side for each size of body, then the points where pairs touch, up to eight. It gives pairs colours, so that no two of a colour
-  share a body, and each small step goes once over all colours: gravity, joints, the pushes of before once more, a push out of each other as a soft spring, the bodies go on, and once more
+  share a body, and each small step goes once over all colours: gravity, the pushes of before once more, a push out of each other as a soft spring, all joints, the bodies go on, and once more
   without that spring, so that nothing is thrown by having been inside something. What bounces does so at the end of the tick.
 - **What rests stays at rest** because each point is known again a tick later, by where it lies in both bodies, and begins with the push that it had.
 - **A hard push goes straight.** The points of a contact move each other, so when a push changes much the solver goes over them a second time. Without it a crate that an explosion pushes at an edge
   tips to the side of whichever corner comes first, by up to 35°.
-- **Joints** are balls, hinges, sliders, distances and fixed ones (`RigidJoint`), with limits and motors.
+- **Joints** hold two bodies to each other, and all that hang together [are solved at once](#joints-all-at-once). [Ropes](#ropes) are made of them.
 - **Bonds** (`RigidBond`) hold bodies together as one with the mass of all until something hits it harder than `strength`; that tick is then worked out again without them.
 - **From outside:** `RigidSettings.impulses` at their ticks, `control(at:reading:)` for pushes that depend on where things are by then, and `push(at:_:)` for what is worked out beside it, tick by tick, as
   water is. What pushes in a tick does so in equal shares in its small steps. All at once it would slide a crate that should rest: one that water half carries on a slope of 10° went 5 mm a second.
@@ -67,6 +67,8 @@ saved before go through kernels of their own and keep their bits.
 - **Which points count may not change for nothing.** Those that were there a tick ago go first and have a margin. A crooked stack then comes to rest within four seconds.
 - **Flat landings.** The speeds that move the arms of pushes are read once, and a row goes over its points up to 16 times as long as that changes a speed by more than 5 cm/s. A box that falls
   flat from 10 m tips by less than 0.003 rad. One that lands on an edge does rock: by theory by 2% of its fall, here by less.
+- **The ends of what is round go with it.** Where a ball is touched does not turn with it, or it could not roll. Where the end of a rod is touched does, but for the way from its axis to its surface (`Core` in
+  `Press.h`). Without that a rod that came down askew went 61 mm into the floor. Its other end comes down up to half as fast again once the first one has hit (`TIPS`), so that is looked for before.
 - **Rest is not zero.** What lies on something is 0.2 mm in it (`SINK`), and trembles by 1e-8 m and 1e-7 rad a tick. Take 1 mm for "it has not moved", more for loose layers on each
   other, and compare turns as quaternions of either sign: angles flip at half a circle.
 - Tried and dropped: depth mended beside the speed, passes that go too far, no leak close to rest, points always in the same order, rows backwards in the second pass, softer contacts for all, that
@@ -133,6 +135,87 @@ try world.changed(after: 240)                                                   
   its reach, and what it meets is no thicker than that way, the tick is done in 2 (4) parts, each with a search of its own. The first search always covers the whole tick, so how many parts it
   needs does not depend on how it was asked.
 
+### Joints, all at once
+
+A `RigidJoint` in the settings of one body holds it to another, its `target`. In a scene that may be anything that is shown (`RenderScene.validate`): what moves by itself, and what is no solid body, which holds it as
+a nail does. Whoever runs the scene gives those a body: one in `driven`, or `BodyRope.nail(at:)`. What stands bears joints and ties alike.
+
+| Kind | Holds | Free, with limits and a motor |
+|---|---|---|
+| `ball` | a point | goes back to how it was joined with `stiffness`, in N·m a radian |
+| `cone` | a point; leans by `swing` at most, as a shoulder does | turns about its axis from `lower` to `upper` |
+| `hinge` | a point and an axis | turns about it, the same |
+| `slider` | a line, and how it is turned | goes along it, in metres |
+| `fixed` | all of it | |
+| `distance` | how far two points are apart: a rod. With `isSlack` a line, which only holds when it is taut; with an `effort` a winch, `lower` shorter to `upper` longer | |
+| `spring` | nothing: it pulls towards its `length` with `stiffness` and is slowed by `damping` | |
+
+A motor goes at `speed` with an `effort` of at most so many N or N·m; one that is too weak for its load does all it can and sinks. `stretch` is how much a pull lengthens a joint, as a real rope's does.
+With `snapsAt` it gives way when it was pulled at that hard for a tick: `BodyWorld.parted` says which did and when, and from then on the two pass through each other.
+
+Solved one after the other, joints pass on a pull by one link each time: 100 kg made twenty links of 100 g 20% longer, and 178% when they swung. Here all joints that hang together are solved at once, twice in each small step (`Shaders/Links.metal`):
+
+1. **One system of equations.** Every body and every joint is a node with six numbers: how much faster it goes and turns, or how much harder it pushes and twists. What touches a body with joints is in the same equations, as
+   springs at its points, for the pass over what touches knows nothing of what pulls at a rope. What it does to a body without joints is told to that one, so nothing is lost.
+2. **The order** is worked out once (`LinkPlan`, on the processor). In each round those nodes go that have few links and none to each other, so a chain of a hundred links takes ten rounds and not two hundred. Trees and
+   chains stay as sparse as they are; a net fills up, and costs more the wider it is. All that is joined alike goes by the same plan, as a crowd of the same figures does.
+3. **What loads a link makes it harder to turn.** A pull of 1,000 N at the end of a link of 100 g would turn it many times over in a small step. So a body resists turning by what loads it as well (`SCALED`), and where that grows it
+   keeps its spin and not its speed.
+4. **Every joint gives a little:** 10 µm under all that hangs on it (`YIELDS`), or what is held twice over would push against itself for ever. So a fixed joint leans by some tenths of a milliradian under a long lever.
+5. **The hardest pulled gives way, and it alone,** in all that hangs together and in one tick. All links of a rope are pulled at alike: it would come apart at every one of them.
+
+Two that hang together and lie in each other from the beginning never touch, such as the thigh and the belly of a figure. `collide` lets two that are joined touch.
+
+A world with `linked: false` solves joints one after the other as before, and refuses what is new about them. `BodySettings.linked` is nil in scenes saved before.
+
+| What | Should be | Is |
+|---|---|---|
+| 100 kg on twenty links of 100 g, hanging, swinging, falling until it is taut | as long as before | 0.02%, 0.05%, 0.05% longer |
+| … 1,000 kg on the same | | 0.08%, 0.26%, 0.76% |
+| A joint that snaps at 1,000 N, pulled at slowly: by itself, in a chain of twenty links of 100 g, of 5 g | 1,000 N | 996, 987, 997 N |
+| A line of links between two posts | sag 0.2718, 1.8139, 1.3590 m | 0.2723, 1.8141, 1.3618 m |
+| A limit of 60°, a cone of 45° | 60°, 45° | 60.001°, 45.002° |
+| A lift with a motor of 2,000 N for 100 kg, one of 500 N | rises at 1 m/s, falls | the same |
+| A swing on a spring | 0.6283 s | 0.6284 s |
+| A figure of 15 bodies that falls on the floor | holds together | joints at most 0.7 mm off, 3.1 mm deep in the hit, at rest later |
+
+| Joints | A tick |
+|---|---|
+| A rope of 20 links, of 200 | 0.31 ms, 0.54 ms |
+| A bridge of 20 boards; with three balls of 50 kg on it | 0.49 ms, 0.91 ms |
+| A net of 6 by 6 meshes, of 10 by 10, of 20 by 20 | 0.8 ms, 1.7 ms, 4 ms |
+| … 6 by 6 with 100 kg in it, 10 by 10 with 200 kg | 1.5 ms, 2.9 ms |
+| A figure of 15 bodies that falls | 0.5 ms |
+
+Tried and dropped: many rounds over joints one after the other; giving what touches back what it could not do (blew up) or losing it (4% of the momentum); giving back what limits and cones could not do (only motors get
+that, figures blew up); one push for each joint that is kept in the axes of the world (it gets into ways that nothing holds, so what lies along the free way is a number of its own).
+
+### Ropes
+
+`BodyRope` makes a rope, a cable or a line of round links along a curve, each joined to the next by a ball that goes back to how it lay. So it lies on things, winds around them, catches on them and is pushed.
+
+```swift
+let line = RopeLine.hanging(from: a, to: b, length: 2.5)                             // as it hangs by its weight
+let count = BodyRope.count(length: 2.5, radius: 0.01)                                // links of five radii each, at most 300
+var rope = BodyRope(through: RopeLine.even(line, pieces: count), radius: 0.01, settings: settings)   // `settings.rope` says what it is like
+let nail = BodyRope.nail(at: a)
+rope.tie(.first, to: nail.id, at: .zero)
+rope.tie(.last, to: crate.id, at: [0, 0.25, 0])
+let world = try BodyWorld([floor, nail, crate] + rope.bodies, duration: 1200)
+```
+
+- **What it is made of.** Without numbers of its own it is as heavy as rope of its thickness (`weight(radius:)`, 0.25 kg a metre at 2 cm), as easy to bend as a soft one (`stiffness(radius:)`), and stretches as nylon does.
+- **As an object** (`ObjectRope` in `MetalGraphicsRendering`) it stays one object with one mesh: a curve with a **Sweep** along it. `RopeCurve` and `RopeMesh` (`MetalGraphicsGeometry`) make that mesh once more with rings
+  where links meet, and `BodyRope.frames` bends it along a line through all joints that has no kink, so it is round however few links there are. Around a beam that line floats above the links by L²/8R.
+- **Laid again.** `SceneObject.workOut` lays it from what its ends are tied to: with a `length` in the line that it hangs in, and exactly as long as that, else as somebody drew it, with its ends moved. One with
+  a loose end goes along with what holds the other, as it lies.
+
+| What | Should be | Is |
+|---|---|---|
+| 50 links, 1 cm radius, 2.5 m over 2 m | sag 0.6636 m | at most 0.17 mm off its line |
+| 150 links, 4 mm, 3 m over 2 m | sag 1.0053 m | at most 0.35 mm off |
+| One for 500 N with 60 kg and with 40 kg on it | tears, holds | the same |
+
 ### Ties
 
 A `BodyTie` holds two bodies to each other where they share a face, and gives way by itself, as mortar does. `SharedFaces.between(_:)` (`MetalGraphicsGeometry`) finds the faces of things that touch
@@ -166,7 +249,7 @@ A world with guests goes one tick a piece, so the processor waits for each. Seve
 ### A car among them
 
 `VehicleGuest` (`MetalGraphicsRendering`) makes a guest of the vehicle of an `AssemblyPose`. `SceneSurroundings.goesAmong` says when that is needed: when something is around that its own solver does not take, such as
-walls held by ties, things on joints, pieces, copies, or things that move by themselves. Else it keeps what is loose to itself, as before.
+walls held by ties, things on joints, ropes, pieces, copies, or things that move by themselves. Else it keeps what is loose to itself, as before.
 
 - **Wheels.** The car's solver goes through the tick once as a trial, with what is near its wheels as loose things of its own. What each of these got from the wheels is what they push in the GPU's
   tick. Without a blow that trial is the tick; with one it is done again.
@@ -182,7 +265,13 @@ walls held by ties, things on joints, pieces, copies, or things that move by the
 
 - A loose body that more than 31 loose ones touch goes through one thread for those that found no colour, about 4 µs for each of them and each pass.
 - A light thing between two heavy ones gives way: at 100 to 1 take 8 steps, and see that it holds.
-- Long chains of joints stretch, as each joint is solved on its own.
+- In scenes saved before joints were solved at once long chains stretch, and rods that land askew go up to 6 cm into the floor.
+- **Ropes.** One over a beam creeps when it is within some 15% of what friction holds, and one that slides over it is braked as its links pass: 0.47 m instead of 0.57 m after half a second. A light one that is hit by something
+  of 5 kg at 3 m/s goes up to 20 mm into it for a tick. A thin line swings on for 20 s and more, as there is no air to slow it. Three ropes side by side let a ball slip through between them: tie them into a net.
+- **Not to hold on to:** a guest, and what ties or a group of before hold together. Their own solvers would have to know of the pull.
+- **What nothing stops,** such as the foot of a figure that walks, presses a light box into the ground when it steps on it, by up to 3 cm for one of 10 cm. It comes out again.
+- **A ball in a bowl** rests up to 3 mm beside its lowest place where the bowl is as good as flat there: 0.2 mm deep it touches facets on all sides that slope by 1.4°.
+- **Rods and boards** that land askew at 10 m/s lie up to 1.7 mm in the floor for a tick, thin boards of 1 m up to 5 mm. At 60 m/s one end can be 4 cm in.
 - What is thinner than it goes in a tick can pass through a corner. Faces catch it: a contact is found before the tick when it closes within it. Thin cups at 40 m/s and more get into walls of 8 mm in a few
   of 100 throws.
 - Loose things as they are cost by their surface: 1,000 hollow ones 7 ms a tick.
@@ -194,18 +283,22 @@ walls held by ties, things on joints, pieces, copies, or things that move by the
 `MetalGraphicsPhysicsTests`: `BodyWorldTests` (rest, slopes, towers, heaps, jumps, halts and stops), `BodyLinkTests` (joints, bonds, pushes), and `BodyReferenceTests`: the same sums written a second time in plain
 Swift (`BodyReference`), where one body follows another, against the shaders tick by tick: within 0.01 mm after half a second for what stands, 0.1 mm for what tumbles, 0.002 mm a tick in a heap of all shapes.
 
-Exact shapes and ties have no second text. `ExactShapeTests` and `BodyShapeTests` hold them against forms that are known (a ball in a bowl lies within 2 mm of its lowest point), `BodyHollowTests` throws rings and
+Exact shapes, ties and joints that are solved at once have no second text. `LinkTests` and `RopeTests` hold joints and ropes against formulas, `LinkPlanTests` solves by the order in doubles; `ExactShapeTests` and `BodyShapeTests` hold them against forms that are known (a ball in a bowl lies within 2 mm of its lowest point), `BodyHollowTests` throws rings and
 cups, `BodyTieTests` against formulas: a beam breaks at the load that its section says. `BodyWayTests` has doors and lifts, `BodyGuestTests` a lump on springs, and `VehicleGuestTests` a car against what its own solver does
 with the same crate, ramp and pebbles.
 
-**Rules for the shaders** (`Shaders/Bodies.h`, `Shapes.h`, `Exact.h`, `Bodies.metal`, `Contacts.metal`, `Exact.metal`, `Joints.metal`, `Ties.metal`):
+**Rules for the shaders** (`Shaders/Bodies.h`, `Press.h`, `Shapes.h`, `Exact.h`, `Bodies.metal`, `Contacts.metal`, `Exact.metal`, `Joints.metal`, `Links.metal`, `Press.metal`, `Ties.metal`):
 
 - They are compiled for the fastest maths, which takes it that no number is endless: use `FAR`, and `isLost` to look for what is not a number.
 - What two threads find in another order must not matter: pairs are sorted before anything is added up. A sum over threads is done in whole numbers.
 - Pass a buffer and a number, not a reference to an entry of it: the compiler has lost writes that went through one.
-- **A scene without anything new keeps its bits.** The fastest maths adds up in another order as soon as anything near changes, even behind a branch that is never taken. So what is new in a kernel that every
-  scene runs is a kernel of its own, or a flag that is known when it is compiled (`press(…, bool along)`). Whole numbers may change freely.
-- No small arrays with a running number in the kernel that presses: they made the whole solver 40 to 60% slower. Work such values out again.
+- **A scene without anything new keeps its bits.** The fastest maths adds up in another order as soon as anything near changes, even behind a branch that is never taken, and even where a flag that is known when it is
+  compiled takes the new part out. So what is new in a kernel that every scene runs has a text of its own, function and kernel (`Press.h` beside `Bodies.metal`), and the old text stays as it is. Whole numbers may
+  change freely. No test of today sees such a change: before one, write down fingerprints of scenes by the merged code (`world.bits(at:)`) and compare.
+- No small arrays with a running number in the kernel that presses: they made the whole solver 40 to 60% slower. Work such values out again. One thread that turns a 6 × 6 matrix around with loops took 12 µs, written out in
+  blocks of 3 × 3 it takes 0.7.
+- What two kinds of things do differently gets a function each, not one with questions in it: with flat and round contacts in one, flat ones took a third longer.
+- Many short rounds one after another belong into one group of threads with `threadgroup_barrier` between them, not into a dispatch each, which costs 0.85 µs: nets went from 20 to 4 ms with both.
 - After a tick that halted the later ones of the same piece still run. Every kernel does nothing then, or writes zeros, and reads nothing of its own tick.
 - What makes a tick be given again may not depend on how it was given, or it never ends.
 

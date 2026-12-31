@@ -327,10 +327,10 @@ extension BodyReference {
       a.p = travel * time
       r = apart(a, b)
     }
-    if r.gap > near + swing { return }
+    if !input.ends && r.gap > near + swing { return }
 
     let N = r.n, t = Self.beside(N), u = cross(N, t), moved = dot(N, travel) * time
-    var all = Spots(most: near + swing + max(0, -dot(N, travel)) * (1 - time))
+    var all = Spots(most: (near + swing + max(0, -dot(N, travel)) * (1 - time)) * (input.ends ? 1.5 : 1))
     if b.kind == plane {
       let z = dot(N, b.p)
       if a.kind != ball {
@@ -358,11 +358,18 @@ extension BodyReference {
     }
     // Only what touches now, or will within this tick.
     func closing(_ p: R3) -> Float { -dot(N, va + cross(wa, p - a.p + armA) - vb - cross(wb, p - b.p + armB)) * dt }
-    var least = far, many = [R4]()
+    var least = far, many = [R4](), tips: Float = 0
+    // What comes down with one end first comes down the harder with the other.
+    if input.ends {
+      for x in all.at {
+        let fast = closing(t * x.x + u * x.y + N * x.z)
+        if x.w - moved <= near + max(0, fast) { tips = max(tips, 0.5 * fast) }
+      }
+    }
     for x in all.at {
       let p = t * x.x + u * x.y + N * x.z
       least = min(least, x.w)
-      if x.w - moved <= near + max(0, closing(p)) { many.append(x) }
+      if x.w - moved <= near + max(0, closing(p) + tips) { many.append(x) }
     }
     if many.isEmpty || least > r.gap + 0.5 * near {
       let p = witness(a, b, r)
@@ -443,7 +450,8 @@ extension BodyReference {
     for k in 0..<count {
       let x = many[chosen[k]], p = t * x.x + u * x.y + N * x.z, ra = p - a.p, rb = p - b.p
       // How fast they come apart when they meet: until then gravity has not pulled for all of the tick.
-      let gap = x.w - moved, fast = dot(N, va + cross(wa, ra + armA) - vb - cross(wb, rb + armB) - (1 - time) * (fallA - fallB))
+      let gap = x.w - moved, v = dot(N, va + cross(wa, ra + armA) - vb - cross(wb, rb + armB)), part = gap > 0 ? min(1, gap / max(-v * dt, 1e-9)) : 0
+      let fast = v - (1 - (input.ends ? part : time)) * dot(N, fallA - fallB)
       let inA = Self.turn(to, ra), inB = Self.turn(into, rb)
       // The only point of a round one stays the same while it rolls.
       var best = apartAt, which: Int?
