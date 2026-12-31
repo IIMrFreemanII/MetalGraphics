@@ -19,7 +19,9 @@ final class NearestPlaceTests: XCTestCase {
     for p in places(500, 1.5) {
       let found = try XCTUnwrap(NearestPlace(to: p, positions: corners, indices: sides, scale: scale)), out = simd_clamp(p, -half, half)
       if out != p {
-        XCTAssertLessThan(distance(found.place, out), 1e-5)
+        // Where two places are as far to within a rounding it may be the other one, up to a millimetre beside it.
+        XCTAssertLessThan(distance(found.place, out), 2e-3)
+        XCTAssertEqual(found.distance, distance(out, p), accuracy: 1e-5)
       } else {
         // From inside it is as far as to the nearest side.
         XCTAssertEqual(found.distance, (half - simd_abs(p)).min(), accuracy: 1e-5)

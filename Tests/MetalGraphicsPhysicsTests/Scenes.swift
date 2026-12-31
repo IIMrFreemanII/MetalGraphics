@@ -90,16 +90,17 @@ enum Scenes {
 
 extension XCTestCase {
   /// `ways` are those of the last bodies, which move by themselves.
-  func world(_ bodies: [RigidBody], ties: [BodyTie] = [], gravity: V = [0, -9.81, 0], duration: Int = 720, steps: Int = 4, ways: [(Int) -> BodyPlace] = [], guests: [BodyGuest] = [], linked: Bool = true) throws -> BodyWorld {
+  func world(_ bodies: [RigidBody], ties: [BodyTie] = [], gravity: V = [0, -9.81, 0], duration: Int = 720, steps: Int = 4, ways: [(Int) -> BodyPlace] = [], guests: [BodyGuest] = [], cloths: [BodyCloth] = [],
+             linked: Bool = true) throws -> BodyWorld {
     guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.metal4) else { throw XCTSkip("Needs a GPU with Metal 4.") }
-    let world = try BodyWorld(bodies, ties: ties, gravity: gravity, duration: duration, steps: steps, driven: Array(bodies.indices.suffix(ways.count)), guests: guests, linked: linked, on: device)
+    let world = try BodyWorld(bodies, ties: ties, gravity: gravity, duration: duration, steps: steps, driven: Array(bodies.indices.suffix(ways.count)), guests: guests, cloths: cloths, linked: linked, on: device)
     if !ways.isEmpty { world.places = { tick, _ in ways.map { $0(tick) } } }
     return world
   }
 }
 extension BodyWorld {
   /// All bits of a tick.
-  func bits(at tick: Int) throws -> Data { Data(bytes: try poseBuffer(at: tick).memory.contents, count: 64 * count) }
+  func bits(at tick: Int) throws -> Data { Data(bytes: try poseBuffer(at: tick).memory.contents, count: slice) }
 }
 
 func XCTAssertEqual(_ a: V, _ b: V, accuracy: Float, file: StaticString = #filePath, line: UInt = #line) {

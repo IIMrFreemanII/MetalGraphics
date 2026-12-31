@@ -1,6 +1,6 @@
 # Solid bodies
 
-`MetalGraphicsPhysics` works out how solid things fall, slide, stack, hang and break, along a timeline of ticks of 1/120 s. It draws nothing; `MetalGraphicsRendering` shows
+`MetalGraphicsPhysics` works out how solid things fall, slide, stack, hang and break, and how cloth folds over them, along a timeline of ticks of 1/120 s. It draws nothing; `MetalGraphicsRendering` shows
 where they are (`RenderScene.bindRigidPose`). The plan for all of it, with its reasons and trials: `docs/PhysicsPlan.md` in the Renderer. The module also holds small solvers of
 their own: robots and mechanisms (`MachineTrack`), bending strips (`FlexTrack`), muscles, people on foot (`PedestrianWorld`). Gears and cars are [Machines.md](Machines.md).
 
@@ -20,7 +20,7 @@ There are two worlds, and both are a `SolidWorld`, so whatever carries, throws o
 |---|---|---|
 | Bodies, with those that stand for a group | 65,536 | 4,096 |
 | Way | small steps with soft contacts, all pairs of a colour at once on the GPU | rounds of pushes for whole ticks |
-| Things as they are, things that move by themselves, ties, ropes, joints that snap, a car among them | yes | no |
+| Things as they are, things that move by themselves, ties, ropes, joints that snap, cloth, a car among them | yes | no |
 | Drives, pads (a robot's hand) | no | yes: a workcell keeps it |
 | For | every new scene | scenes saved before there was a choice (`RenderScene.bodies` is nil) |
 
@@ -40,6 +40,7 @@ kind of GPU.
 - **A hard push goes straight.** The points of a contact move each other, so when a push changes much the solver goes over them a second time. Without it a crate that an explosion pushes at an edge
   tips to the side of whichever corner comes first, by up to 35°.
 - **Joints** hold two bodies to each other, and all that hang together [are solved at once](#joints-all-at-once). [Ropes](#ropes) are made of them.
+- **Cloth** (`BodyCloth`) hangs, folds and lies on all of them: [below](#cloth).
 - **Bonds** (`RigidBond`) hold bodies together as one with the mass of all until something hits it harder than `strength`; that tick is then worked out again without them.
 - **From outside:** `RigidSettings.impulses` at their ticks, `control(at:reading:)` for pushes that depend on where things are by then, and `push(at:_:)` for what is worked out beside it, tick by tick, as
   water is. What pushes in a tick does so in equal shares in its small steps. All at once it would slide a crate that should rest: one that water half carries on a slope of 10° went 5 mm a second.
@@ -115,6 +116,8 @@ try world.changed(after: 240)                                                   
 ```
 
 - `BodyPlace(…, jumps: true)` puts it there without pushing anything, as when a walk begins again. `BodyPlace.away` is for what is not there at a tick.
+- **What hangs on it goes along with such a jump** (`BodyTrain`): crates on joints, ropes and cloth, as long as nothing else holds them, or all that does jumps too. A cape then lies on the shoulders as it did
+  before. What only lies on it stays where it is.
 - `RigidShape.standing(positions, indices)` finds what it is met by: a hull when that is as good as the thing (closed, at most 512 places, the same volume within 1%), else its triangles. For
   the limbs of a figure `ObjectLimbs` (`MetalGraphicsRendering`) finds the points that go with each joint, and `RigidShape.convex(fitting:corners:)` a hull around them.
 - Things without mass do not meet each other: neither what stands and what moves by itself, nor a thing that is tied to something that stands.
@@ -231,6 +234,79 @@ or nearly do, each with its area, middle and how it spreads. `RigidBond.tension`
 - Tried and dropped: a multigrid for what lasts, the contacts' own pushes for what comes suddenly, springs to the ground there, 64 rounds (far too much breaks, by bending that has not got
   there yet).
 
+### Cloth
+
+`BodyCloth` is a surface of triangles that hangs, folds, blows in the wind, lies on things and catches them.
+
+```swift
+var sheet = BodyCloth(points: points, triangles: triangles, settings: .cotton, pins: corners.map { ClothPin($0) })   // `ClothPin($0, to: 3)` holds a point at body 3
+sheet.settings.wind = [0, 0, 4]
+sheet.settles = 120                                                                 // so many ticks before the first one, so that it hangs there already
+let world = try BodyWorld(bodies, cloths: [sheet])
+let now = try world.points(of: 0, at: 240)                                          // where each point is, in the order they were given
+```
+
+- **What it is made of** (`ClothSettings`): kg for each square metre, how hard it is to stretch along its threads, to pull askew and to bend, how thick it is, its grip. `silk`, `cotton`, `denim`, `wool`, `leather` and `rubber`
+  are ready. Its bending is that of a strip 1 m wide, as fabrics are measured, and goes neither by the size of its triangles nor by how they lie (`ClothBends`).
+- **Air** pushes with 0.72 N on a square metre at 1 m/s: a sheet of 200 g/m² falls flat at 1.6 m/s. `wind` is how fast the air goes, `gusts` what share of that comes in gusts, which go along with it.
+- **`made`** is the form in which nothing pulls at it, when it does not begin in that. It need not be flat: a hat of leather stands, one of cotton gives a little.
+- **No cloth is quite flat,** so each point begins with up to 1 mm/s across it. Else one that hangs in an upright plane by its side would stand there like a board for ever.
+
+**In tiny steps.** A small step of the bodies is cut into 24 to 120 fine steps, as many as its stiffest and smallest threads need, and in each a point goes by the forces alone. Nothing is solved, so nothing is left over: the pins
+bear what hangs on them. The other way, to put one point after another where it takes the least energy in some rounds a tick, was tried first. With 3 rounds the pins of a sheet bore 1.7 N of 2.2, and 1.2 of 51 with 5 kg
+on it; a gathered curtain swung itself up with 12, and even with 48. Bending is looked at less often than threads, as often as it needs.
+
+**It touches itself** where two places are nearer than it is thick, and at least 1 mm (`ClothSettings.least`). Patches of up to 16 triangles that come near each other are found in each small step, then their points, triangles
+and edges, and every quarter of a millisecond those that touch. Springs hold these apart. When a tick ends it is counted how often the cloth goes through itself, and when that has grown the tick is given again in steps four times
+finer, and then sixteen. If it goes through all the same that is how it stays, and for 60 ticks no other is given again. `crossings(at:)` tells how often it does. What goes through itself as it begins stays so.
+
+**It touches bodies.** While the fine steps last the bodies near it are lent to it: they go along, and what it did to them they take back. So neither solver knows of the other, and both sides feel the same push.
+
+- Balls, capsules, boxes and hulls are met by their form, an `ExactShape` by its triangles, whether it is loose or stands: in the grid that other bodies use, edges are round by up to 0.7 mm, which is most of a layer.
+- **What only stands for a thing** gets a `BodyCover`. A hull with 16 corners around an arm is good enough for all that falls on it, but the skin comes out of it by up to 3 cm and would show through a sleeve. The cover says
+  what the thing is really like: the hull of all points of a limb or of a whole car (`HullMesh` in `MetalGraphicsGeometry`, within 1/4000 of its size), or the triangles of a loose thing. Only cloth meets it.
+- **Edges and corners** that come between the points of a cloth are looked for once in each small step (`Shaders/ClothSharp.metal`). What is round enough needs none of that.
+- **What a point carries makes it heavier,** up to 64 times and by no more than 0.5% of what presses it: harder to move, not a greater load. A grain of cloth cannot hold back the corner of a crate of 50 kg otherwise.
+
+**What holds it.** A `ClothPin` without a body keeps a point where it began. With one the point goes exactly where that goes, and pulls at it if it is loose: a crate hangs on a strip.
+
+**How it is shown.** `ObjectCloth` (`MetalGraphicsRendering`) makes a cloth of an object and keeps it one object with one mesh. `SheetMesh` gives an open surface its thickness, `FinerSurface` makes four triangles of each, and `SurfaceWays`
+finds for every point how the surface lies there: one matrix each, which turns the light along. New points between two old ones lie on the curve through both and their neighbours. In triangles of 4 cm a roll with a radius
+of 12 cm is 0.1 mm off, where flat triangles are 1 mm off. `BodyWorld.lying(_:at:)` says what each point lies on, so that no curve swings into that: a cloth went 4 mm into its table and now 0.3 at most. What has more
+than 30,000 triangles is drawn as it is.
+
+Its triangles should be of one size. `SurfaceGrain` tells whether they are, and the operation **Triangles** lays such ones ([Operations.md](Operations.md)).
+
+| What | Should be | Is |
+|---|---|---|
+| What the pins of a curtain bear | 1.964 N | 1.963 N |
+| … of a sheet held all round, with a ball of 50 g, of 1 kg, of 50 kg on it | 2.151, 11.47, 492.2 N | 2.144, 11.46, 491.3 N |
+| How stiff a strip over an edge is, by how far it hangs down, in square halves and in even triangles | 5.00e-5 N·m | 5.00e-5, 5.20e-5 |
+| What it takes to roll up a sheet, on six different grids | the same | −3.4 to 4.2% |
+| A flat sheet falls | at 1.602 m/s | within 0.005 |
+| Crates that fall on a sheet which hangs by its corners, in 13 ways | never more energy than before | 0.01% more at most; all come to rest |
+
+| Cloth, 4 small steps | Points | A tick |
+|---|---|---|
+| A sheet of 1 m that falls over a ball, in triangles of 2, 1 and 0.5 cm | 2,601, 10,201, 40,401 | 1.8, 3.0, 14 ms |
+| … of 1 cm over a box; held by its corners with six crates on it | 10,201 | 3.6 ms; 4.0 ms, at most 4.4 |
+| A curtain of 1 m on six pins | 10,201 | 2.5 ms |
+| A sheet that stands on its edge and falls in folds | 5,151 | 3.7 ms |
+| Ten sheets that lie on each other | 4,410 | 3.8 ms |
+
+A tick in which it would go through itself costs about 20 times as much, once. 10,201 points need 12 MB and 20 ms to begin with, 40,401 need 50 MB.
+
+**What is easy to break again** in how it touches things:
+
+- Each fine step works a contact out anew, from where both forms are then. One whose place and plane stayed for a small step fed what swung.
+- What will hold after a little tilt or slide counts beforehand, and what takes over from another contact is as stiff as that at once. One that is missing in one small step and there in the next lifts a sheet up.
+- A contact may get softer in a small step, never stiffer while something presses it, and begins with what its points bore before.
+- What counts beforehand makes the others softer: beyond 5% (`LIES`) everything trembles.
+- Beside a triangle the distance goes to its nearest place, but only for a corner that is still in front of it. The edge of a body ends where another of its faces is as far out. Where two edges run nearly side by side the way
+  out lies between both faces that meet there.
+- A point gets heavy at once, but lighter only by half in every 12 ticks, and only when it did not need half of that meanwhile.
+- An open sheet has two sides: the cloth stays on the one that it comes from.
+
 ### What has a solver of its own
 
 A car has springs, tyres, gears and an engine in a solver of its own ([Machines.md](Machines.md)), and still breaks through a wall and is slowed down. Such a thing is a **guest** (`BodyGuest`, `GuestSolver`): among the
@@ -268,6 +344,9 @@ walls held by ties, things on joints, ropes, pieces, copies, or things that move
 - In scenes saved before joints were solved at once long chains stretch, and rods that land askew go up to 6 cm into the floor.
 - **Ropes.** One over a beam creeps when it is within some 15% of what friction holds, and one that slides over it is braked as its links pass: 0.47 m instead of 0.57 m after half a second. A light one that is hit by something
   of 5 kg at 3 m/s goes up to 20 mm into it for a tick. A thin line swings on for 20 s and more, as there is no air to slow it. Three ropes side by side let a ball slip through between them: tie them into a net.
+- **Cloth** does not tear. A car takes it along and does not feel it, ties are not loaded by it, and while it settles all loose things stand where they begin. What is thinner than about 0.5 mm does not hold it well, and a pull of 500 N on
+  a metre of it would press an edge some 0.3 mm through its middle. What hits it hard gives it up to 1% more or less than it loses, as its points are heavier then. A stiff cloth of very small triangles bends more easily than it
+  should: `isSofter` says so. At most 4,095 triangles may meet at a point.
 - **Not to hold on to:** a guest, and what ties or a group of before hold together. Their own solvers would have to know of the pull.
 - **What nothing stops,** such as the foot of a figure that walks, presses a light box into the ground when it steps on it, by up to 3 cm for one of 10 cm. It comes out again.
 - **A ball in a bowl** rests up to 3 mm beside its lowest place where the bowl is as good as flat there: 0.2 mm deep it touches facets on all sides that slope by 1.4°.
@@ -284,10 +363,12 @@ walls held by ties, things on joints, ropes, pieces, copies, or things that move
 Swift (`BodyReference`), where one body follows another, against the shaders tick by tick: within 0.01 mm after half a second for what stands, 0.1 mm for what tumbles, 0.002 mm a tick in a heap of all shapes.
 
 Exact shapes, ties and joints that are solved at once have no second text. `LinkTests` and `RopeTests` hold joints and ropes against formulas, `LinkPlanTests` solves by the order in doubles; `ExactShapeTests` and `BodyShapeTests` hold them against forms that are known (a ball in a bowl lies within 2 mm of its lowest point), `BodyHollowTests` throws rings and
-cups, `BodyTieTests` against formulas: a beam breaks at the load that its section says. `BodyWayTests` has doors and lifts, `BodyGuestTests` a lump on springs, and `VehicleGuestTests` a car against what its own solver does
+cups, `BodyTieTests` against formulas: a beam breaks at the load that its section says. `ClothTests` holds cloth against formulas (what pins bear, how a strip hangs over an edge, how fast a sheet falls) and looks for triangles that go through each other,
+`ClothFormTests` lays it over every kind of body and measures how far it is from it. `BodyWayTests` has doors and lifts, `BodyGuestTests` a lump on springs, and `VehicleGuestTests` a car against what its own solver does
 with the same crate, ramp and pebbles.
 
-**Rules for the shaders** (`Shaders/Bodies.h`, `Press.h`, `Shapes.h`, `Exact.h`, `Bodies.metal`, `Contacts.metal`, `Exact.metal`, `Joints.metal`, `Links.metal`, `Press.metal`, `Ties.metal`):
+**Rules for the shaders** (`Shaders/Bodies.h`, `Press.h`, `Shapes.h`, `Exact.h`, `Bodies.metal`, `Contacts.metal`, `Exact.metal`, `Joints.metal`, `Links.metal`, `Press.metal`, `Ties.metal`, and for cloth `Cloth.h`, `Cloth.metal`,
+`ClothThings.metal`, `ClothSharp.metal`, `Away.h`):
 
 - They are compiled for the fastest maths, which takes it that no number is endless: use `FAR`, and `isLost` to look for what is not a number.
 - What two threads find in another order must not matter: pairs are sorted before anything is added up. A sum over threads is done in whole numbers.
@@ -301,6 +382,8 @@ with the same crate, ramp and pebbles.
 - Many short rounds one after another belong into one group of threads with `threadgroup_barrier` between them, not into a dispatch each, which costs 0.85 µs: nets went from 20 to 4 ms with both.
 - After a tick that halted the later ones of the same piece still run. Every kernel does nothing then, or writes zeros, and reads nothing of its own tick.
 - What makes a tick be given again may not depend on how it was given, or it never ends.
+- No search may go on without a bound. A place that is no number makes a range of cells without end, and the GPU hangs. A list that is full must halt the tick, or things pass through each other and nobody is told.
+- An argument table keeps what was set last under a number. After a change to what a kernel is given, run a test once with `MTL_SHADER_VALIDATION=1`: a kernel that reads the buffer of another one says nothing by itself.
 
 ## On other GPUs
 
@@ -308,7 +391,7 @@ The same shaders run on NVIDIA GPUs without a second text (`KernelSet`, `MetalSt
 buffers up to 15, `#define` without parameters, no templates, no `acos` or `tan` (its README has the list).
 
 - **Sizes that the GPU counts** (`GPUPass.indirect`) are read back there, as CUDA starts no work in sizes from its own memory. That waits, three times a tick, inside `commit`. So a world never gives such
-  a GPU more than three pieces ahead.
+  a GPU more than three pieces ahead. Cloth counts far more often, and how long that takes there has not been measured yet.
 - A shared buffer is there twice, and touching its `contents()` sends all of it again: take the pointer once, when it is made.
 - Another kind of GPU rounds in another way. Each repeats itself to the bit, but a tumbling heap goes another way on each.
 

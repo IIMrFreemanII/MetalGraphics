@@ -1,5 +1,6 @@
 import Foundation
 import MetalGraphicsMachines
+import MetalGraphicsPhysics
 import simd
 
 typealias V3 = SIMD3<Float>
@@ -472,6 +473,21 @@ public final class AssemblyDefinition: Codable, Equatable, Sendable {
       out[p.key] = (low, high)
     }
     return out
+  }
+
+  /// Points of all parts but the `hidden` ones, by their place in the recipe, with all at rest, in the same space: at most 32 of each, those that lie farthest out, so that the hull around them is about that
+  /// around the parts.
+  func machineCorners(but hidden: Set<Int>) -> [SIMD3<Float>] {
+    let base = machine?.drawn.map(\.matrix.inverse) ?? matrix_identity_float4x4, cube = (0..<8).map { SIMD3<Float>($0 & 1 == 0 ? -0.5 : 0.5, $0 & 2 == 0 ? -0.5 : 0.5, $0 & 4 == 0 ? -0.5 : 0.5) }
+    return placements.enumerated().filter { !hidden.contains($0.offset) }.flatMap { _, p -> [SIMD3<Float>] in
+      let m = base * inverseBinds[p.parent].inverse * p.local.matrix
+      var points = p.mesh?.positions ?? cube
+      if points.count > 32, case .convex(let few) = RigidShape.convex(fitting: points, corners: 32) { points = few }
+      return points.map {
+        let q = m * SIMD4($0 * p.size, 1)
+        return SIMD3(q.x, q.y, q.z)
+      }
+    }
   }
 
   /// The scene object that a part is drawn as, for the assembly placed as object `root`. What is

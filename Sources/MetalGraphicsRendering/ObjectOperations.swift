@@ -277,9 +277,11 @@ extension SceneObject {
   }
 
   private func links(_ objects: [SceneObject], _ path: [UUID]) -> String? {
-    let rope = ropeWord(objects)
-    guard let used = operations?.graph.usedObjects, !used.isEmpty else { return rope }
-    return (rope.map { $0 + ";" } ?? "") + used.map { ($0.node.kind, $0.name) }.map { kind, name in
+    guard let graph = operations?.graph else { return ropeWord(objects) }
+    let stretch = graph.nodes.contains { $0.kind.seesStretch && !$0.isOff } ? "as \(GeometryFrame(scale: transform.scale).stretch ?? .one)" : nil
+    let own = [ropeWord(objects), stretch].compactMap { $0 }, used = graph.usedObjects
+    guard !own.isEmpty || !used.isEmpty else { return nil }
+    return (own + used.map { ($0.node.kind, $0.name) }.map { kind, name in
       do {
         if kind.copies {
           let other = try model(name, objects, path)
@@ -289,11 +291,11 @@ extension SceneObject {
         let other = try other(name, objects, path)
         return "\(other.standing(objects, path + [other.id])) \(try placement(of: other))"
       } catch { return error.localizedDescription }
-    }.joined(separator: ";")
+    }).joined(separator: ";")
   }
 
-  /// Says what the other objects that its operations use are like and where they are, seen from this one, and where its rope is tied to: another word means that the
-  /// operations have to be worked out again. Nil when they use none.
+  /// Says what the other objects that its operations use are like and where they are, seen from this one, where its rope is tied to, and how it is stretched when a step looks at that: another word means
+  /// that the operations have to be worked out again. Nil when nothing but themselves counts.
   public func links(among objects: [SceneObject]) -> String? { links(objects, [id]) }
 
   /// The objects that the operations of this one use, one after another.

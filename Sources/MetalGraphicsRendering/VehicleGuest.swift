@@ -1,4 +1,5 @@
 import Foundation
+import MetalGraphicsGeometry
 import MetalGraphicsMachines
 import MetalGraphicsPhysics
 import simd
@@ -27,13 +28,17 @@ public final class VehicleGuest: GuestSolver {
     let own = BodyGuest.axes(of: all.inertia), scale = place.root.scale
     size = Double(cbrt(abs(scale.x * scale.y * scale.z)))
     (facing, axes, whole, middle) = (place.turned, own.turn, (all.mass, all.center, own.inertia * size * size), place.outside(all.center))
+    let definition = pose.instance.definition, hidden = pose.hiddenParts
+    // What bumps into it meets its solids, which leave out the wheels and much of the bodywork. Cloth would show all that: it lies on the hull around everything there is to see.
     bodies = chassis.solids.enumerated().compactMap { [facing] k, points in
       guard let first = points.first else { return nil }
       let (low, high) = points.reduce((first, first)) { (simd_min($0.0, $1), simd_max($0.1, $1)) }, center = place.outside((low + high) / 2)
       let shape = RigidShape.convex(fitting: points.map { SIMD3<Float>(facing.inverse.act(place.outside($0) - center)) }, corners: 32)
       guard shape.isSolid else { return nil }
       return RigidBody(id: AssemblyDefinition.objectID(of: "@solid/\(k)", in: pose.rootID), shape: shape, position: SIMD3<Float>(center), rotation: simd_quatf(vector: SIMD4<Float>(facing.vector)),
-                       settings: RigidSettings(mass: 1))
+                       settings: RigidSettings(mass: 1), cover: k > 0 ? nil : BodyCover {
+        HullMesh(definition.machineCorners(but: hidden).map { SIMD3<Float>(facing.inverse.act(place.outside(SIMD3<Double>($0)) - center)) }).map { ($0.corners, $0.indices) }
+      })
     }
     guard !bodies.isEmpty else { return nil }
     level = RigidBody(id: AssemblyDefinition.objectID(of: "@level", in: pose.rootID), shape: .plane, position: SIMD3<Float>(place.outside(flat.up * flat.height)),

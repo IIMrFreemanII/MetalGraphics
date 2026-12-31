@@ -57,7 +57,7 @@ done and why; `StepReport` says how many points and faces each gave, how long it
 | Repeat | **Mirror** (cuts at the mirror and joins there), **Array** (in a line or around an axis), **Scatter** and **Copy** (other objects, on the surface) |
 | Combine | **Union**, **Subtract**, **Intersect**, **Blend**, **Merge** with another object; **Clip** at a plane |
 | Curves | **Sweep**, **Revolve**, **Loft**: surfaces made of curves; **Fill** makes a face of a closed one |
-| Remake | **Reduce**, **Remesh**, **Quads**, **Shell** |
+| Remake | **Reduce**, **Remesh**, **Quads**, **Triangles**, **Shell** |
 | Break | **Fracture** |
 | UV | **Unwrap**, **Project** |
 | Values | **Expression**, **Measure**, **Transfer** |
@@ -181,6 +181,10 @@ try graph.insert(.sweep)                      // a cable
 - **Remesh** lays even faces of **Cell** over a closed shape, on its surface and along its edges. Values and groups of points and faces come along, UV does not.
 - **Quads** lays quads whose rows follow the form, the edges that show, and the curves of an object it names (`docs/QuadLayout.md`). It takes from
   a few hundredths of a second to ten: `OperationKind.isSlow` says that an app should not work it out while a slider moves.
+- **Triangles** lays triangles of one size, **Edge** long, on any surface, open or closed: a sheet of one quad becomes thousands of them. Edges that
+  show, seams, the ends of the surface and borders of groups stay lines, along which points only slide; UV, values and groups come along.
+  On an object that is stretched they are as even as it shows, so moving one of its scales lays them anew (`OperationKind.seesStretch`). **Edge** is in the object's own units. New points have new identities,
+  also when another **Edge** lays other ones: `PolyMesh.points(under:of:filling:)` finds what was picked by hand again. Cloth needs such triangles ([Physics.md](Physics.md#cloth)).
 - **Shell** gives a surface a wall; every plane moves by the whole thickness. An open one gets sides, a closed one is hollow then.
 
 ## Breaking

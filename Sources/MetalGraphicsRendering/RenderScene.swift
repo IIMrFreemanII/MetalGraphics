@@ -564,7 +564,7 @@ public struct RenderScene: Equatable, Sendable {
     // Read the version before decoding version-specific fields.
     struct Header: Decodable { let version: Int }
     let version = try JSONDecoder().decode(Header.self, from: data).version
-    guard (1...22).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
+    guard (1...23).contains(version) else { throw FileError(message: "Unsupported scene file version \(version).") }
     let decoder = JSONDecoder()
     decoder.userInfo[SceneImages.key] = SceneImages()
     let file = try decoder.decode(FileContents.self, from: data)
@@ -592,6 +592,8 @@ public struct RenderScene: Equatable, Sendable {
     return scene
   }
 
+  /// Whether the scene holds what an app from before version 23 would lose: cloth.
+  private var hasCloth: Bool { objects.contains { $0.physics?.cloth != nil } }
   /// Whether the scene holds what an app from before version 22 would lose or fail to read: ropes, and joints that are solved at once.
   private var hasLinks: Bool {
     objects.contains { $0.physics.map { $0.rope != nil || $0.joints.contains { bodies?.linked == true || $0.needsLinks } } == true }
@@ -665,7 +667,7 @@ public struct RenderScene: Equatable, Sendable {
   private var contents: FileContents {
     let studio = world != nil || objects.contains { $0.physics != nil || $0.assembly != nil || $0.rig != nil || $0.mesh != nil || $0.material.graph != nil || $0.material.transmission != nil || $0.material.ior != nil || $0.material.isLayered || $0.material.emissionMap != nil || $0.material.baseMap != nil || $0.material.normalMap != nil || $0.material.metalRoughMap != nil } || lights.contains { $0.kind == .area }
     let animated = timing != ShotTiming() || objects.contains { $0.clip != nil }
-    return FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, bodies: bodies, version: hasLinks ? 22 : pushesOrBreaks ? 21 : bodies != nil ? 20 : isPainted || lights.contains { $0.softness != nil } ? 19 : holdsClouds ? 18 : copiesWholes ? 17 : isPhotographed ? 16 : varies ? 15 : hasLamps ? 14 : !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
+    return FileContents(timing: animated ? timing : nil, world: world, mix: mix == SoundMix() ? nil : mix, bodies: bodies, version: hasCloth ? 23 : hasLinks ? 22 : pushesOrBreaks ? 21 : bodies != nil ? 20 : isPainted || lights.contains { $0.softness != nil } ? 19 : holdsClouds ? 18 : copiesWholes ? 17 : isPhotographed ? 16 : varies ? 15 : hasLamps ? 14 : !cameras.isEmpty ? 13 : isLayered ? 12 : movesHair ? 11 : objects.contains { $0.groom != nil } ? 10 : objects.contains { $0.air != nil } ? 9 : isDriven ? 8 : objects.contains { $0.operations != nil || $0.mesh?.isPlaced == true } ? 7 : objects.contains { $0.effect != nil } ? 6 : isRecent ? 5 : animated ? 4 : studio ? 3 : 2, objects: objects, lights: lights, shadowsEnabled: shadowsEnabled, cameras: cameras.isEmpty ? nil : cameras)
   }
   /// Each picture is written once, whatever shows it.
   private func encoder(sharingPictures: Bool) -> JSONEncoder {
@@ -750,7 +752,7 @@ public struct RenderScene: Equatable, Sendable {
         // What moves by itself is many bodies, which push others and which nothing pushes back.
         func isOne(_ object: SceneObject) -> Bool { object.rig == nil && object.assembly == nil }
         guard isOne(object) || settings.mass == 0 && settings.joints.isEmpty, object.mesh?.copies == nil,
-              object.shape != .plane || settings.mass == 0,
+              object.shape != .plane || settings.mass == 0 || settings.cloth != nil,
               settings.joints.allSatisfy({ link in
                 objects.contains { other in
                   guard other.id == link.target, other.id != object.id else { return false }
@@ -763,6 +765,11 @@ public struct RenderScene: Equatable, Sendable {
           // What it is tied to may be no solid body: then that stands.
           guard isOne(object), [rope.first?.target, rope.last?.target].allSatisfy({ target in target == nil || target != object.id && objects.contains { $0.id == target } }) else {
             throw FileError(message: "The rope \(object.name) is tied to something that is not there.")
+          }
+        }
+        if let cloth = settings.cloth {
+          guard isOne(object), cloth.pins.allSatisfy({ pin in pin.target == nil || pin.target != object.id && objects.contains { $0.id == pin.target } }) else {
+            throw FileError(message: "The cloth \(object.name) is held by something that is not there.")
           }
         }
       }

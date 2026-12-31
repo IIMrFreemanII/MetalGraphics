@@ -118,7 +118,7 @@ public enum MeshOperation: String, Codable, Sendable, CaseIterable {
   case mirror, array
   case union, subtract, intersect, blend, merge, clip
   case sweep, revolve, loft
-  case reduce, remesh, shell, quads
+  case reduce, remesh, shell, quads, triangles
   case fracture
   case unwrap, project
   case expression, measure, transfer

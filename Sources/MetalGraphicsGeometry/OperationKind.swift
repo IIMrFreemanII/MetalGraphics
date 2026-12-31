@@ -22,7 +22,7 @@ public enum OperationKind: String, Codable, WiredKind {
   case mirror, array, scatter, copy
   case union, subtract, intersect, blend, merge, clip
   case sweep, revolve, loft
-  case reduce, remesh, shell, quads
+  case reduce, remesh, shell, quads, triangles
   case fracture
   case unwrap, project
   case expression, measure, transfer
@@ -62,6 +62,8 @@ public enum OperationKind: String, Codable, WiredKind {
   }
   /// Takes seconds on an ordinary mesh: not to be worked out again while a slider is moving.
   public var isSlow: Bool { self == .quads }
+  /// Looks at how the object is stretched: another result when that changes.
+  public var seesStretch: Bool { self == .triangles }
   /// Leaves the mesh as it is and sets copies of other objects on it.
   public var copies: Bool { self == .scatter || self == .copy }
 }
@@ -382,6 +384,10 @@ extension OperationKind {
       flag("edges", "Follow Edges", true, "The rows run along the edges that show as sharp."),
       Setting("with", "Along", .text, .text(""), "An object whose curves the rows follow too, by its id; empty for none."),
       flag("hide", "Hide It", true, "The object with the curves is not drawn on its own."),
+    ])
+    case .triangles: return step("Triangles", .remake, [
+      number("edge", "Edge", 0.0001...1000, "m", 0.03, "How long the sides of the new triangles are. On a stretched object they are even as it shows."),
+      flag("sharp", "Keep Edges", true, "Sharp edges stay sharp; without it they are rounded off."),
     ])
     case .fracture: return step("Fracture", .break, gives: [Socket("inside", "Inside", .pick)], [
       whole("pieces", "Pieces", 2...1000, 20, "How many it breaks into. They still fit together: nothing shows until they move."),
