@@ -57,7 +57,8 @@ box around them; it is true for new settings and missing in scenes of before, wh
 
 All joints that hang together are solved at once (`BodySettings.linked`, `BodyWorld(…, linked:)`): 100 kg swing on twenty links of 100 g that get 0.05% longer. New are cones, springs, lines that only hold when they are taut, winches, motors for
 cones, `stiffness` and `damping`, and `snapsAt`, the pull in N at which a joint gives way (`BodyWorld.parted`). `RigidSettings.rope` makes a curve with a Sweep along it a rope, a cable or a line, tied to other things or nailed in its place:
-`BodyRope` and `RopeLine` make its bodies, `RopeCurve` and `RopeMesh` a mesh that bends with them, `ObjectRope` shows it. Rods that land askew no longer go into the floor.
+`BodyRope` and `RopeLine` make its bodies, `RopeCurve` and `RopeMesh` a mesh that bends with them, `ObjectRope` shows it, and `NearestPlace` finds where on a surface it is tied. Joints and ropes hold to anything that is shown, solid body
+or not. Rods that land askew no longer go into the floor.
 
 `BodySettings.linked` is true for new settings and missing in scenes of before, whose joints go as they did, bit for bit. A scene with a rope or with joints that are solved at once is saved with version 22. [docs/Physics.md](docs/Physics.md).
 

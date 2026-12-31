@@ -137,7 +137,8 @@ try world.changed(after: 240)                                                   
 
 ### Joints, all at once
 
-A `RigidJoint` in the settings of one body holds it to another, its `target`.
+A `RigidJoint` in the settings of one body holds it to another, its `target`. In a scene that may be anything that is shown (`RenderScene.validate`): what moves by itself, and what is no solid body, which holds it as
+a nail does. Whoever runs the scene gives those a body: one in `driven`, or `BodyRope.nail(at:)`. What stands bears joints and ties alike.
 
 | Kind | Holds | Free, with limits and a motor |
 |---|---|---|
@@ -206,7 +207,8 @@ let world = try BodyWorld([floor, nail, crate] + rope.bodies, duration: 1200)
 - **What it is made of.** Without numbers of its own it is as heavy as rope of its thickness (`weight(radius:)`, 0.25 kg a metre at 2 cm), as easy to bend as a soft one (`stiffness(radius:)`), and stretches as nylon does.
 - **As an object** (`ObjectRope` in `MetalGraphicsRendering`) it stays one object with one mesh: a curve with a **Sweep** along it. `RopeCurve` and `RopeMesh` (`MetalGraphicsGeometry`) make that mesh once more with rings
   where links meet, and `BodyRope.frames` bends it along a line through all joints that has no kink, so it is round however few links there are. Around a beam that line floats above the links by L²/8R.
-- **Laid again.** `SceneObject.workOut` lays it from what its ends are tied to: with a `length` in the line that it hangs in, else as somebody drew it, with its ends moved.
+- **Laid again.** `SceneObject.workOut` lays it from what its ends are tied to: with a `length` in the line that it hangs in, and exactly as long as that, else as somebody drew it, with its ends moved. One with
+  a loose end goes along with what holds the other, as it lies.
 
 | What | Should be | Is |
 |---|---|---|
@@ -247,7 +249,7 @@ A world with guests goes one tick a piece, so the processor waits for each. Seve
 ### A car among them
 
 `VehicleGuest` (`MetalGraphicsRendering`) makes a guest of the vehicle of an `AssemblyPose`. `SceneSurroundings.goesAmong` says when that is needed: when something is around that its own solver does not take, such as
-walls held by ties, things on joints, pieces, copies, or things that move by themselves. Else it keeps what is loose to itself, as before.
+walls held by ties, things on joints, ropes, pieces, copies, or things that move by themselves. Else it keeps what is loose to itself, as before.
 
 - **Wheels.** The car's solver goes through the tick once as a trial, with what is near its wheels as loose things of its own. What each of these got from the wheels is what they push in the GPU's
   tick. Without a blow that trial is the tick; with one it is done again.
@@ -266,6 +268,8 @@ walls held by ties, things on joints, pieces, copies, or things that move by the
 - In scenes saved before joints were solved at once long chains stretch, and rods that land askew go up to 6 cm into the floor.
 - **Ropes.** One over a beam creeps when it is within some 15% of what friction holds, and one that slides over it is braked as its links pass: 0.47 m instead of 0.57 m after half a second. A light one that is hit by something
   of 5 kg at 3 m/s goes up to 20 mm into it for a tick. A thin line swings on for 20 s and more, as there is no air to slow it. Three ropes side by side let a ball slip through between them: tie them into a net.
+- **Not to hold on to:** a guest, and what ties or a group of before hold together. Their own solvers would have to know of the pull.
+- **What nothing stops,** such as the foot of a figure that walks, presses a light box into the ground when it steps on it, by up to 3 cm for one of 10 cm. It comes out again.
 - **A ball in a bowl** rests up to 3 mm beside its lowest place where the bowl is as good as flat there: 0.2 mm deep it touches facets on all sides that slope by 1.4°.
 - **Rods and boards** that land askew at 10 m/s lie up to 1.7 mm in the floor for a tick, thin boards of 1 m up to 5 mm. At 60 m/s one end can be 4 cm in.
 - What is thinner than it goes in a tick can pass through a corner. Faces catch it: a contact is found before the tick when it closes within it. Thin cups at 40 m/s and more get into walls of 8 mm in a few

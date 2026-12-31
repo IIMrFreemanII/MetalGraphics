@@ -171,6 +171,7 @@ try graph.insert(.sweep)                      // a cable
   others use it by name. `PolyOutline` draws it.
 - **Ropes.** An object whose list has a curve and a Sweep can be a rope (`RigidSettings.rope`, [Physics.md](Physics.md#ropes)). `RopeCurve` takes the curve, lays it in pieces of equal length for so many links, and `RopeMesh` finds in what the
   same steps make of that which link each point goes with. `workOut` first moves the ends of the curve to what they are tied to.
+- **The nearest place on a surface.** `NearestPlace(to:positions:indices:scale:within:)` looks at all triangles, 720,000 in 1.6 ms: where a rope or a joint is tied to a thing.
 
 ## Remaking
 
