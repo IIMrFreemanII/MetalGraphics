@@ -256,6 +256,16 @@ static Hold holdOf(bool soon,device const Fine* now,device const Grain* grains,d
   }
   return h;
 }
+// How much of a push is left where joints hold corners of the edge or the triangle (docs/Physics.md ▸ What hangs on joints). What holds a corner lies right there, and so does the next link of a cord: no push would ever part them,
+// and one that tried to would only shake the cord. So the nearer the place is to such corners the less it is pushed, and what is round, as links are, lets go of it: no edge of that would show between its points.
+static float leftOf(device const Grain* grains,device const Touch* touches,device const Lent* lent,uint3 who,float3 by) {
+  float left=1;
+  for(uint k=0;k<3;k++) {
+    Grain g=grains[who[k]];
+    if(g.mass<=0 && (g.many>>12)!=0 && by[k]>0 && lent[touches[4*who[k]].what&0xffff].twist.w!=0) left-=by[k];
+  }
+  return max(left,0.0f);
+}
 // It is pushed out like where the cloth meets itself. But what is far in, for it was so at the start, leaves slowly: the push grows only as long as it does not yet go as fast as it may.
 static void press(constant Sheets& w,constant Fabric* fabrics,device const Fine* now,device const Grain* grains,device atomic_int* had,device const Touch* touches,device const Lent* lent,device atomic_int* pushes,device Held& m) {
   if(m.slows<=0) return;
@@ -263,6 +273,8 @@ static void press(constant Sheets& w,constant Fabric* fabrics,device const Fine*
   uint3 who=heldBy(m);
   float layer=BETWEEN*fabrics[grains[who.x].of>>20].thick,P=0;
   if(a.l<layer && a.light>0) P=min(m.push*pressed(a.l,layer)-m.slows*a.comes,(KEEPS*m.was+TURNS*(OUT-a.comes))/a.light);
+  float left=leftOf(grains,touches,lent,who,a.by);
+  if(left<1) P*=(m.who.x&ROUND)!=0 ? 0.0f : left;
   if(P<=0) { m.was=0; return; }
   m.was=P*a.light;
   float3 slip=a.rel-a.n*(a.comes/max(dot(a.n,a.n),1e-6f));
@@ -451,7 +463,7 @@ kernel void bodyClothBoxes(SHEETS,FABRICS,BEGUN,device const Patch* patches [[bu
   for(uint k=0;k<many;k++) { Side s=laid[p.tri+k]; float3 N=cross(float3(s.e1),float3(s.e2)); least=min(least,dot(axis,N)/max(length(N),1e-20f)); }
   Box b;
   b.low=float4(low,off);
-  b.high=float4(high,fabrics[cloth].layer);
+  b.high=float4(high,fabrics[cloth].layer+fabrics[cloth].also);
   b.slow=float4(slow,float(cloth));
   b.fast=float4(fast,0);
   b.axis=float4(axis,(p.counts>>24)!=0 && least>0.5f ? atan2(sqrt(max(0.0f,1-least*least)),least) : 9.0f);
@@ -470,6 +482,8 @@ static void pairUp(constant Sheets& w,constant Fabric* fabrics,device const Patc
     float3 low=a.low.xyz-far,high=a.high.xyz+far;
     if(any(l.xyz-high>ahead*max(float3(0),a.fast.xyz-s.xyz)) || any(low-h.xyz>ahead*max(float3(0),boxes[q].fast.xyz-a.slow.xyz))) continue;
     uint other=uint(s.w);
+    // What got into something filled finds out of it again (Rubs.metal): a tick is not given again for it.
+    if(isNow && (fabrics[own].groups.z|fabrics[other].groups.z)!=0) continue;
     if(p==q) { if(2*a.axis.w<=FLAT) continue; }
     else if(own!=other) {
       uint4 g=fabrics[own].groups,k=fabrics[other].groups;
@@ -642,6 +656,7 @@ kernel void bodyClothList(SHEETS,FABRICS,NOW,BEGUN,device const uint4* tris [[bu
   uint2 pair=pairs[id];
   bool areEdges=(pair.x&EDGE)!=0;
   uint4 who=areEdges ? uint4(edges[pair.x&~EDGE],edges[pair.y]) : uint4(pair.x,tris[pair.y].xyz);
+  if((fabrics[grains[who.x].of>>20].groups.z|fabrics[grains[who.w].of>>20].groups.z)!=0) return;   // Rubs.metal has these
   State me=begun[who.x];
   float3 g=float3(now[who.x].d),o[4],x[4],v[4];
   float light[4];

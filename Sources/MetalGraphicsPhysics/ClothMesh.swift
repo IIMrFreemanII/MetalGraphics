@@ -42,7 +42,7 @@ struct ClothMesh {
     for i in mass.indices where mass[i] > 0 { mass[i] = max(mass[i], light) }
     bends = ClothBends(x, t, laid: laid, bend: s.bend, mass: mass, held: Set(held.map { [patches] in Int(patches.number[$0]) }), most: most.bends)
     (self.threads, self.mass, swings.bends) = (threads, mass, bends.swing)
-    lay(t, x.count)
+    (starts, around) = Self.around(t, x.count)
     soften(s, most.threads)
   }
 
@@ -71,18 +71,19 @@ struct ClothMesh {
     let v = cross(n, u), e = p[1] - p[0], f = p[2] - p[0]
     return ([dot(e, u), dot(e, v)], [dot(f, u), dot(f, v)])
   }
-  private mutating func lay(_ t: [SIMD3<Int>], _ points: Int) {
-    var many = Array(repeating: 0, count: points + 1)
+  /// `starts` and `around`, for so many points.
+  static func around(_ t: [SIMD3<Int>], _ points: Int) -> (starts: [Int], around: [(tri: Int, corner: Int)]) {
+    var many = Array(repeating: 0, count: points + 1), all = Array(repeating: (tri: 0, corner: 0), count: 3 * t.count)
     for c in t { for k in 0..<3 { many[c[k] + 1] += 1 } }
     for i in 0..<points { many[i + 1] += many[i] }
-    starts = many
-    around = Array(repeating: (0, 0), count: 3 * t.count)
+    let starts = many
     for (n, c) in t.enumerated() {
       for k in 0..<3 {
-        around[many[c[k]]] = (n, k)
+        all[many[c[k]]] = (n, k)
         many[c[k]] += 1
       }
     }
+    return (starts, all)
   }
   /// How fast a triangle swings by itself, squared: no cloth swings faster than the fastest of its triangles, each with the weight that it has itself.
   private static func swing(_ w: Threads, _ s: ClothSettings) -> Float {

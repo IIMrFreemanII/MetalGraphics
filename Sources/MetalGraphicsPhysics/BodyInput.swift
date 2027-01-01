@@ -74,11 +74,12 @@ struct BodyInput {
   }()
   /// `linked` solves all joints that hang together at once. `steps` is how many small steps a tick has.
   init(_ given: [RigidBody], ties: [BodyTie] = [], guests: [BodyGuest] = [], cloths: [BodyCloth] = [], linked: Bool = true, steps: Int = 4) throws {
-    cloth = try cloths.isEmpty ? nil : ClothInput(cloths, given, steps: steps)
+    var cloth = try cloths.isEmpty ? nil : ClothInput(cloths, given, steps: steps)
     // The kernels need a body, and be it one that nothing meets.
     var bodies = given.isEmpty && !cloths.isEmpty ? [RigidBody(id: UUID(), shape: .sphere(0.001), position: [0, -50_000, 0], settings: Self.nothing)] : given
     // What holds points of a cloth weighs as much more.
-    for (i, mass) in cloth?.carried ?? [:] { bodies[i].settings.mass = ClothInput.weighed(bodies[i].settings.mass, carries: mass) }
+    let carried = cloth?.carried ?? [:]
+    for (i, load) in carried { bodies[i].settings.mass = ClothInput.weighed(bodies[i].settings.mass, carries: load.mass) }
     guard linked || !bodies.contains(where: { $0.settings.joints.contains(where: \.needsLinks) }) else { throw ComputeError.invalidBatch }
     // What a joint takes, or a group, no tie holds, and nothing that is part of a guest.
     let ids = Dictionary(bodies.enumerated().map { ($1.id, $0) }) { a, _ in a }, own = Set(guests.flatMap(\.bodies)), jointed = ties.isEmpty && guests.isEmpty ? [] : RigidInput.jointed(bodies, ids)
@@ -86,16 +87,16 @@ struct BodyInput {
     // (What stands holds whatever hangs on it, but not in scenes that were saved before joints were solved at once.)
     let free = ties.isEmpty ? [] : (linked ? jointed.filter { bodies[$0].settings.mass > 0 } : jointed).union(bodies.indices.filter { bodies[$0].settings.bond.map { $0.tension == nil } == true && bodies[$0].settings.mass > 0 }).union(own)
     let knots = try ties.isEmpty ? [] : TieInput.knots(ties, bodies, free: free)
-    let input = try RigidInput(bodies, most: Self.most, shares: true, guests: guests, room: knots.count / 2)
+    let input = try RigidInput(bodies, most: Self.most, shares: true, guests: guests, room: knots.count / 2, turning: carried.mapValues(ClothInput.turning))
     let n = input.attributes.count, first = bodies.count
     (count, self.first, bonds, tags) = (n, first, input.bonds, input.attributes)
     self.guests = first + input.bonds.count..<first + input.bonds.count + guests.count
     // An empty list has no memory of its own.
     var geometry = input.geometry.isEmpty ? [.zero] : input.geometry
     // Cloth meets whatever counts as it is by its triangles, what is loose too, and a hull by those of what it stands for.
-    var covers = [Int: BodyCover.Made]()
+    var covers = [Int: BodyCover.Made](), seen = cloth == nil ? [] : input.attributes
     if cloth != nil {
-      var seen = input.attributes, placed = [ObjectIdentifier: UInt32](), same = [ExactShape: ExactShape]()
+      var placed = [ObjectIdentifier: UInt32](), same = [ExactShape: ExactShape]()
       func put(_ i: Int, _ what: AnyObject, _ rows: () throws -> [R4]) rethrows {
         if placed[ObjectIdentifier(what)] == nil {
           placed[ObjectIdentifier(what)] = UInt32(geometry.count)
@@ -116,8 +117,7 @@ struct BodyInput {
         default: continue
         }
       }
-      clothTags = seen
-    } else { clothTags = [] }
+    }
     self.geometry = geometry
 
     var state = input.state, dims = input.shapes, sizes = [Float]()
@@ -152,9 +152,13 @@ struct BodyInput {
       wholes.rows(n) { dims[$0] = $1 }
       wholes.begin(bodies, n) { state[$0] = $1 }
     }
-    let links = linked && input.jointCount > 0 ? try LinkInput(bodies, input) : nil
+    let links = linked && input.jointCount > 0 ? try LinkInput(bodies, input, holders: Set(carried.keys)) : nil
     self.links = links
-    if let links { for m in links.members { dims[4 * n + Int(m.x)].w = -Float(m.y) - 1 } }
+    if let links {
+      for m in links.members { dims[4 * n + Int(m.x)].w = -Float(m.y) - 1 }
+      cloth?.pass(cloths, bodies, links, tags: &seen)
+    }
+    (self.cloth, clothTags) = (cloth, seen)
     (self.state, self.dims) = (state, dims)
     let exact = bodies.compactMap { if case .exact(let shape) = $0.shape { shape } else { nil } }
     (hasMeshes, hasFields) = (exact.contains { !$0.isLoose }, exact.contains { $0.isLoose })

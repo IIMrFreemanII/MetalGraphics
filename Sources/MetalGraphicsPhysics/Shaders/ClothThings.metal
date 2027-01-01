@@ -189,6 +189,8 @@ kernel void bodyClothGo(SHEETS,TOLD,device Lent* lent [[buffer(14)]],device int*
 kernel void bodyClothBody(SHEETS,TOLD,device Lent* lent [[buffer(14)]],device int* pushes [[buffer(15)]],ID) {
   if(id>=tally[LENT_NOW]) return;
   uint b=tally[TALLIES+id];
+  // What joints hold goes on by these (Weave.metal).
+  if(lent[b].twist.w!=0) return;
   float h=w.step.x;
   Lent t=lent[b];
   if(t.at.w>0) {
@@ -222,6 +224,7 @@ kernel void bodyClothPin(SHEETS,device Fine* next [[buffer(3)]],device const Gra
 kernel void bodyClothReturn(SHEETS,constant World& all [[buffer(1)]],device float4* s [[buffer(2)]],CTL,device float4* base [[buffer(5)]],TOLD,device const Lent* lent [[buffer(14)]],ID) {
   if(id>=tally[LENT_NOW] || isHalted(ctl)) return;
   uint n=all.count.x,b=tally[TALLIES+id];
+  if(lent[b].twist.w!=0) return;
   Lent t=lent[b];
   if(t.at.w<=0 || t.went.w==0) return;
   float H=all.pull.w;

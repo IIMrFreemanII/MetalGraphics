@@ -33,8 +33,14 @@ public struct ClothSettings: Codable, Equatable, Hashable, Sendable {
   public static let wool = ClothSettings(weight: 0.27, stretch: 2000, bend: 3e-5, thickness: 0.0012, grip: 0.55)
   public static let leather = ClothSettings(weight: 0.9, stretch: 20000, shear: 4000, bend: 3e-3, thickness: 0.0016, grip: 0.6)
   public static let rubber = ClothSettings(weight: 1.1, stretch: 1500, shear: 500, bend: 1.2e-4, thickness: 0.001, grip: 1)
+  /// What is blown up: a rubber balloon as thin as it is when it is full, the skin of an air mattress, and the film of a balloon that shines.
+  public static let latex = ClothSettings(weight: 0.012, stretch: 500, shear: 170, bend: 1e-7, thickness: 0.00002, grip: 1)
+  public static let vinyl = ClothSettings(weight: 0.32, stretch: 4000, shear: 1400, bend: 2e-5, thickness: 0.00025, grip: 0.6)
+  public static let foil = ClothSettings(weight: 0.04, stretch: 15_000, shear: 5500, bend: 5e-6, thickness: 0.00003, grip: 0.3)
   /// All of them by their names.
-  public static let ready: [(name: String, fabric: ClothSettings)] = [("silk", silk), ("cotton", cotton), ("denim", denim), ("wool", wool), ("leather", leather), ("rubber", rubber)]
+  public static let ready: [(name: String, fabric: ClothSettings)] = [
+    ("silk", silk), ("cotton", cotton), ("denim", denim), ("wool", wool), ("leather", leather), ("rubber", rubber), ("latex", latex), ("vinyl", vinyl), ("foil", foil),
+  ]
   /// The name of the one that it is, whatever its wind. Nil for one with numbers of its own.
   public var name: String? {
     var still = self
@@ -67,11 +73,19 @@ public struct BodyCloth: Sendable {
   public var settles: Int
   /// What it touches, as `RigidSettings` has it.
   public var group: UInt32, mask: UInt32
+  /// What it is filled with: then it is soft all through, a surface that closes around that. It has no threads: of `settings` only the air and the thickness count, and what is held of it are nodes of the
+  /// filling, whose numbers `pins` has then.
+  public var filling: BodyFilling?
+  /// What it is blown up with, when it closes around that. Nil for one that air goes through.
+  public var gas: ClothGas?
+  /// What it does in a world that comes before the one it was given for (`BodyWorld.before`): there it is blown up where it was drawn, for so many seconds, or moves as it will later, or is held.
+  enum Before: Equatable { case blows(seconds: Float), settles, stands }
+  var before: Before?
 
   public init(id: UUID = UUID(), points: [SIMD3<Float>], triangles: [SIMD3<UInt32>], made: [SIMD3<Float>]? = nil, threads: SIMD3<Float> = [1, 0, 0], speeds: [SIMD3<Float>]? = nil,
-              settings: ClothSettings = ClothSettings(), pins: [ClothPin] = [], settles: Int = 0, group: UInt32 = 1, mask: UInt32 = .max) {
+              settings: ClothSettings = ClothSettings(), pins: [ClothPin] = [], settles: Int = 0, group: UInt32 = 1, mask: UInt32 = .max, filling: BodyFilling? = nil, gas: ClothGas? = nil) {
     (self.id, self.points, self.triangles, self.made, self.threads, self.speeds) = (id, points, triangles, made, threads, speeds)
-    (self.settings, self.pins, self.settles, self.group, self.mask) = (settings, pins, settles, group, mask)
+    (self.settings, self.pins, self.settles, self.group, self.mask, self.filling, self.gas) = (settings, pins, settles, group, mask, filling, gas)
   }
 
   /// The most triangles that may meet at a point, the most cloths of a world, and the most points and triangles of all of them.
@@ -88,8 +102,20 @@ public struct BodyCloth: Sendable {
       guard t.x != t.y, t.y != t.z, t.z != t.x, Int(simd_reduce_max(t)) < points.count else { throw ComputeError.invalidBatch }
       for k in 0..<3 { many[Int(t[k])] += 1 }
     }
-    guard many.max()! <= Self.around else { throw ComputeError.failed("More than \(Self.around) triangles of a cloth meet at a point.") }
+    // Each of them takes two rows of a point where gas pushes too.
+    let around = gas == nil ? Self.around : Self.around / 2
+    guard many.max()! <= around else { throw ComputeError.failed("More than \(around) triangles of a cloth meet at a point.") }
+    try filling?.check(points: points.count)
+    if let gas {
+      guard gas.isValid else { throw ComputeError.invalidBatch }
+      guard filling == nil else { throw ComputeError.failed("What is soft all through cannot be blown up too.") }
+      let open = ClothGas.open(triangles)
+      guard open == 0 else { throw ComputeError.failed("Only what is closed can be blown up: \(open) sides of its triangles are open.") }
+      let holds = size.holds(settings)
+      guard gas.pressure <= holds else { throw ComputeError.failed("So much pressure would burst it: as large as it is, and as easy to stretch, it holds \(Int(holds)) Pa.") }
+    }
     var held = Set<Int>()
-    guard pins.allSatisfy({ points.indices.contains($0.point) && held.insert($0.point).inserted && $0.body.map { (0..<bodies).contains($0) } ?? true }) else { throw ComputeError.invalidBatch }
+    let holds = filling?.nodes.indices ?? points.indices
+    guard pins.allSatisfy({ holds.contains($0.point) && held.insert($0.point).inserted && $0.body.map { (0..<bodies).contains($0) } ?? true }) else { throw ComputeError.invalidBatch }
   }
 }

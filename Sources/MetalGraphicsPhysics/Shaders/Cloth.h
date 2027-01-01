@@ -43,18 +43,19 @@ constant uint LEVELS_OF=3;          // how often a tick is given at most, each t
 struct Sheets {
   uint4 count;      // points, triangles, patches and cloths
   uint4 room;       // for pairs of patches, for pairs, for contacts, and for the things near one patch
-  uint4 things;     // bodies, and how many points they hold; nothing; and how often each small step is cut in four
+  uint4 things;     // bodies, how many points they hold, and how many nodes; and how often each small step is cut in four
   float4 step;      // how long a fine step is, the small step or the part of one that it is in, a group of them, and how far ahead things are looked for
   float4 unit;      // what is added up in whole numbers is counted in this: how fast a push makes a point, how fast it makes a thing; and 1 over both
   float4 pull;      // gravity, and how many seconds have passed when the tick begins
+  uint4 soft;       // of what is filled (Soft.h): its nodes and boxes, the first point of its surfaces, and how many these have
 };
 struct Fabric {
   float stretch,shear,press,gives;    // N/m along its threads, and askew; how much of that when they are pushed together; how much stiffer they are at first
   float yields,ease,weight,air;       // what a thread pulls at most, as a share of its stiffness and of how long it is; what slows threads down, in seconds; kg/m²; N for each m² and (m/s)²
   float calm,grip,thick,layer;        // what slows bending down, in s² for each look at it; friction; half its thickness; how far its layers stay apart
-  float unit,billow,also,most;        // what the numbers of its threads are counted in, 1/m; 1 over how large gusts are, 1/m
+  float unit,billow,also,light;       // what the numbers of its threads are counted in, 1/m; 1 over how large gusts are, 1/m; and for what is filled how much farther than its layer something is looked for near it, for it may be got into, and 1 over what it weighs, 1/kg
   float4 wind;                        // how fast the air goes, and what share of that comes in gusts
-  uint4 groups;                       // its group, and with which it touches
+  uint4 groups;                       // its group, and with which it touches; and whether it is filled (Soft.h)
 };
 // Where a point is, from a coarse place that is kept in 60 bits, and how fast. So it is as exact far from the middle of the scene as near it.
 struct State { packed_float3 at; uint low; packed_float3 v; uint high; };

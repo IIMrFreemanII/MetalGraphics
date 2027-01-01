@@ -11,6 +11,8 @@ struct LinkInput {
   let rows: [R4]
   /// The bodies that move and have joints, in the order of their numbers, and for each its number, its node, and where its joints begin in `holds` and how many these are.
   let bodies: [Int], members: [U4]
+  /// What each node hangs together with, from 0 on, with `holds` where it is a body that holds cloth; and how many of these there are.
+  let wholes: [UInt32], wholeCount: Int
   /// The joints of each body, twice their number and 1 more where it is their second.
   let holds: [UInt32]
   let plan: LinkPlan
@@ -20,12 +22,12 @@ struct LinkInput {
   /// Two that hang together and lie in each other from the beginning on never touch, or what holds them and what pushes them apart would go on for ever.
   let apart: [(Int, Int)]
   var count: Int { owners.count }
-  /// What is kept of them from tick to tick, in rows of four numbers: what each joint pushes with, and how much loads each body.
-  var kept: Int { 4 * count + bodies.count }
+  /// What is kept of them from tick to tick, in rows of four numbers: what each joint pushes with, how much loads each body, and beside cloth what that pushed and twisted each body with.
+  func kept(besideCloth: Bool) -> Int { 4 * count + (besideCloth ? 3 : 1) * bodies.count }
   static let row = 8
 
-  /// `input` has the joints of all `bodies` in their order.
-  init(_ bodies: [RigidBody], _ input: RigidInput) throws {
+  /// `input` has the joints of all `bodies` in their order; `holders` are the bodies that hold cloth.
+  init(_ bodies: [RigidBody], _ input: RigidInput, holders: Set<Int> = []) throws {
     let n = input.attributes.count, joints = bodies.flatMap(\.settings.joints)
     owners = bodies.enumerated().flatMap { i, b in b.settings.joints.indices.map { BodyJoint(i, $0) } }
     let pairs = owners.indices.map { SIMD2(Int(input.joints[6 * $0].x), Int(input.joints[6 * $0].y)) }
@@ -38,6 +40,10 @@ struct LinkInput {
     var weighs = [Float](repeating: 0, count: (plan.wholes.max() ?? -1) + 1), whole = [Int](repeating: 0, count: all.count)
     for (k, pair) in pairs.enumerated() { for i in [pair.x, pair.y] { if let b = number[i] { whole[Int(b)] = plan.wholes[k] } } }
     for (b, i) in all.enumerated() { weighs[whole[b]] += 1 / input.state[i].w }
+    var wholes = [UInt32](repeating: 0, count: plan.nodes.count)
+    for (k, node) in plan.joints.enumerated() { wholes[Int(node.x)] = UInt32(plan.wholes[k]) }
+    for (b, i) in all.enumerated() { wholes[Int(plan.bodies[b])] = UInt32(whole[b]) | (holders.contains(i) ? 1 << 31 : 0) }
+    (self.wholes, wholeCount) = (wholes, weighs.count)
 
     var rows = [R4](), holds = [[UInt32]](repeating: [], count: all.count)
     for (k, j) in joints.enumerated() {
@@ -111,7 +117,10 @@ struct LinkRoom {
   let light, sums, nodes, links, said: any MTLBuffer
   /// For all that hangs together, which joint of it was pulled at hardest by what it bears. There are no more of these than joints.
   let worst: any MTLBuffer
-  var all: [any MTLBuffer] { [joints, members, holds, order, later, targets, takes, rounds, light, sums, nodes, links, said, worst] }
+  /// Beside cloth (Shaders/Weave.metal): what that pulled each body with in a small step; how many nodes, bodies and rounds there are; what each node hangs together with, and which of that feels the cloth.
+  struct Woven { let pulled, count, wholes, awake: any MTLBuffer }
+  let woven: Woven?
+  var all: [any MTLBuffer] { [joints, members, holds, order, later, targets, takes, rounds, light, sums, nodes, links, said, worst] + (woven.map { [$0.pulled, $0.count, $0.wholes, $0.awake] } ?? []) }
 }
 
 /// The form of a body, a little smaller than it is, for whether it lies in another one and not only on it.
@@ -136,6 +145,12 @@ struct ShapeCore {
     place = body.position
     points = own.map { body.rotation.act($0) + body.position }
     reach = own.map { simd_length($0) }.max()! + self.round
+  }
+  /// What lies between these places, and so far around it.
+  init(_ corners: [R3], round: Float) {
+    let middle = corners.reduce(.zero, +) / Float(corners.count)
+    (place, points, self.round) = (middle, corners, round)
+    reach = corners.map { simd_distance($0, middle) }.max()! + round
   }
   func meets(_ other: ShapeCore) -> Bool {
     let room = round + other.round

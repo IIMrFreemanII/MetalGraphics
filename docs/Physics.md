@@ -1,6 +1,6 @@
 # Solid bodies
 
-`MetalGraphicsPhysics` works out how solid things fall, slide, stack, hang and break, and how cloth folds over them, along a timeline of ticks of 1/120 s. It draws nothing; `MetalGraphicsRendering` shows
+`MetalGraphicsPhysics` works out how solid things fall, slide, stack, hang and break, how cloth folds over them, and how soft things and balloons give way, along a timeline of ticks of 1/120 s. It draws nothing; `MetalGraphicsRendering` shows
 where they are (`RenderScene.bindRigidPose`). The plan for all of it, with its reasons and trials: `docs/PhysicsPlan.md` in the Renderer. The module also holds small solvers of
 their own: robots and mechanisms (`MachineTrack`), bending strips (`FlexTrack`), muscles, people on foot (`PedestrianWorld`). Gears and cars are [Machines.md](Machines.md).
 
@@ -20,7 +20,7 @@ There are two worlds, and both are a `SolidWorld`, so whatever carries, throws o
 |---|---|---|
 | Bodies, with those that stand for a group | 65,536 | 4,096 |
 | Way | small steps with soft contacts, all pairs of a colour at once on the GPU | rounds of pushes for whole ticks |
-| Things as they are, things that move by themselves, ties, ropes, joints that snap, cloth, a car among them | yes | no |
+| Things as they are, things that move by themselves, ties, ropes, joints that snap, cloth, soft bodies, balloons, a car among them | yes | no |
 | Drives, pads (a robot's hand) | no | yes: a workcell keeps it |
 | For | every new scene | scenes saved before there was a choice (`RenderScene.bodies` is nil) |
 
@@ -40,7 +40,7 @@ kind of GPU.
 - **A hard push goes straight.** The points of a contact move each other, so when a push changes much the solver goes over them a second time. Without it a crate that an explosion pushes at an edge
   tips to the side of whichever corner comes first, by up to 35°.
 - **Joints** hold two bodies to each other, and all that hang together [are solved at once](#joints-all-at-once). [Ropes](#ropes) are made of them.
-- **Cloth** (`BodyCloth`) hangs, folds and lies on all of them: [below](#cloth).
+- **Cloth** (`BodyCloth`) hangs, folds and lies on all of them: [below](#cloth). Filled, it is a [soft body](#soft-bodies) or a [balloon](#balloons).
 - **Bonds** (`RigidBond`) hold bodies together as one with the mass of all until something hits it harder than `strength`; that tick is then worked out again without them.
 - **From outside:** `RigidSettings.impulses` at their ticks, `control(at:reading:)` for pushes that depend on where things are by then, and `push(at:_:)` for what is worked out beside it, tick by tick, as
   water is. What pushes in a tick does so in equal shares in its small steps. All at once it would slide a crate that should rest: one that water half carries on a slope of 10° went 5 mm a second.
@@ -208,6 +208,8 @@ let world = try BodyWorld([floor, nail, crate] + rope.bodies, duration: 1200)
 ```
 
 - **What it is made of.** Without numbers of its own it is as heavy as rope of its thickness (`weight(radius:)`, 0.25 kg a metre at 2 cm), as easy to bend as a soft one (`stiffness(radius:)`), and stretches as nylon does.
+- **Thin strings have longer links**, of a tenth of a gram each where there would be lighter ones, but at least 16 of them. How much a chain gives way goes by its load over the weight of one link alone: 0.1% at 10,000 times,
+  1% at 100,000, 14% at a million. So the string of a balloon, 2 mm thick and 40 cm long, has 16 links and weighs the gram that it should. Nothing lighter than a hundredth of a gram is taken as a link.
 - **As an object** (`ObjectRope` in `MetalGraphicsRendering`) it stays one object with one mesh: a curve with a **Sweep** along it. `RopeCurve` and `RopeMesh` (`MetalGraphicsGeometry`) make that mesh once more with rings
   where links meet, and `BodyRope.frames` bends it along a line through all joints that has no kink, so it is round however few links there are. Around a beam that line floats above the links by L²/8R.
 - **Laid again.** `SceneObject.workOut` lays it from what its ends are tied to: with a `length` in the line that it hangs in, and exactly as long as that, else as somebody drew it, with its ends moved. One with
@@ -246,8 +248,8 @@ let world = try BodyWorld(bodies, cloths: [sheet])
 let now = try world.points(of: 0, at: 240)                                          // where each point is, in the order they were given
 ```
 
-- **What it is made of** (`ClothSettings`): kg for each square metre, how hard it is to stretch along its threads, to pull askew and to bend, how thick it is, its grip. `silk`, `cotton`, `denim`, `wool`, `leather` and `rubber`
-  are ready. Its bending is that of a strip 1 m wide, as fabrics are measured, and goes neither by the size of its triangles nor by how they lie (`ClothBends`).
+- **What it is made of** (`ClothSettings`): kg for each square metre, how hard it is to stretch along its threads, to pull askew and to bend, how thick it is, its grip. `silk`, `cotton`, `denim`, `wool`, `leather`, `rubber`,
+  `latex`, `vinyl` and `foil` are ready, with typical numbers. Its bending is that of a strip 1 m wide, as fabrics are measured, and goes neither by the size of its triangles nor by how they lie (`ClothBends`).
 - **Air** pushes with 0.72 N on a square metre at 1 m/s: a sheet of 200 g/m² falls flat at 1.6 m/s. `wind` is how fast the air goes, `gusts` what share of that comes in gusts, which go along with it.
 - **`made`** is the form in which nothing pulls at it, when it does not begin in that. It need not be flat: a hat of leather stands, one of cotton gives a little.
 - **No cloth is quite flat,** so each point begins with up to 1 mm/s across it. Else one that hangs in an upright plane by its side would stand there like a board for ever.
@@ -268,7 +270,8 @@ finer, and then sixteen. If it goes through all the same that is how it stays, a
 - **Edges and corners** that come between the points of a cloth are looked for once in each small step (`Shaders/ClothSharp.metal`). What is round enough needs none of that.
 - **What a point carries makes it heavier,** up to 64 times and by no more than 0.5% of what presses it: harder to move, not a greater load. A grain of cloth cannot hold back the corner of a crate of 50 kg otherwise.
 
-**What holds it.** A `ClothPin` without a body keeps a point where it began. With one the point goes exactly where that goes, and pulls at it if it is loose: a crate hangs on a strip.
+**What holds it.** A `ClothPin` without a body keeps a point where it began. With one the point goes exactly where that goes, and pulls at it if it is loose: a crate hangs on a strip. What holds points is as hard to move and to
+turn as they are, however light it is: else a rod of a tenth of a gram that holds a patch of latex whirls around itself. Links of ropes can hold cloth too: [What hangs on joints](#what-hangs-on-joints).
 
 **How it is shown.** `ObjectCloth` (`MetalGraphicsRendering`) makes a cloth of an object and keeps it one object with one mesh. `SheetMesh` gives an open surface its thickness, `FinerSurface` makes four triangles of each, and `SurfaceWays`
 finds for every point how the surface lies there: one matrix each, which turns the light along. New points between two old ones lie on the curve through both and their neighbours. In triangles of 4 cm a roll with a radius
@@ -306,6 +309,114 @@ A tick in which it would go through itself costs about 20 times as much, once. 1
   out lies between both faces that meet there.
 - A point gets heavy at once, but lighter only by half in every 12 ticks, and only when it did not need half of that meanwhile.
 - An open sheet has two sides: the cloth stays on the one that it comes from.
+
+### Soft bodies
+
+Jelly, foam and rubber are soft all through. Such a body is a `BodyCloth` with a `filling`: boxes that lie in a lattice, whose corners (nodes) move, and around them its surface, which goes along with the nodes, touches what
+a cloth touches, and has no threads of its own.
+
+```swift
+let inside = try SoftFilling(points, triangles, cell: 0.02)                         // `MetalGraphicsGeometry`: boxes with sides of 2 cm, wherever the closed surface has something in it
+let (joints, shares) = inside.ties(points, triangles)                               // on which four nodes each point hangs
+var jelly = BodyCloth(points: points, triangles: triangles)
+jelly.filling = BodyFilling(size: inside.size, cells: inside.cells, fill: inside.fill, nodes: inside.nodes, joints: joints, shares: shares, settings: .jelly)
+let world = try BodyWorld(bodies, cloths: [jelly])
+let nodes = try world.nodes(of: 0, at: 240), skin = try world.points(of: 0, at: 240)
+```
+
+- **What it is made of** (`SoftSettings`): how stiff it is, as Young's modulus in Pa; how much thinner it gets when it is pulled longer, as Poisson's ratio, up to 0.49; kg for each cubic metre; how soon it stops swinging; its
+  grip. `jelly`, `foam` and `rubber` are ready, with typical numbers.
+- **Boxes, not tetrahedra.** They fit into any closed surface without a mesh being made in it, all are alike, and each knows by eight corners how it is stretched, bent and twisted. Those at the surface are filled in part.
+- **What holds it.** Pins name its nodes, and what holds these is as for cloth.
+- **As an object** (`ObjectSoft` in `MetalGraphicsRendering`, `RigidSettings.soft`) it has about 1,500 boxes, or as large ones as one likes, and stays one object with one mesh: each vertex goes with four nodes, and light falls on
+  it by all of them together (`SkinWeight(squashed:_:)`), for they do not only turn it but squeeze it and push it askew. What others meet is its surface laid anew in even triangles.
+
+**What a box does.** With F for how it is stretched and turned in its middle, µ for how hard it is to push askew and K to squeeze, it holds per cubic metre µ·(|F|² − √3·|cof F|) + K/2·(det F − 1)²·4/(1 + |cof F|²). Nothing has to be
+turned back for that, and it gets no stiffer than so much, however it is squashed, even flat or inside out. So how long a fine step may be is known before. The usual (det F − 1)² alone blew up when a cube of 20 kPa fell on the
+ground at 5 m/s. Four more springs say how a box is bent and twisted in itself. With them a bar that is held at one end came within 0.6% of the formula in a trial, whether it was 1 or 6 boxes thick, and 5 to 7% too stiff where it gets as thin as
+rubber; twisted it is 15% too stiff with one or two layers and 7% with three. Besides it is stiffer at first, by `damping`, and forgets that about as fast as all of it swings.
+
+**In the same fine steps as cloth**, as many as its boxes need: each takes 1.5/ω, where ω = 2·√((3K + 1.5·`damping`·µ)/density) over a box's shortest side is the fastest that one can swing. Jelly in boxes of 1 cm takes 3 in each small
+step, foam in boxes of 2 cm 8, rubber 13. Where more than 120 would be needed it is made softer, and `isSofter` says so.
+
+**What it touches.** Solid things as cloth does. Where its surface meets another soft one, itself or a cloth, a law of its own holds them apart (`Shaders/Rubs.metal`), for here it is known which side is inside: what got in is pushed out.
+
+| What | Should be | Is |
+|---|---|---|
+| How far a bar of 60 cm that is held at one end hangs down | 32.49 mm | 32.42 mm |
+| How much longer a bar of rubber gets by 3 kg | 3.973 mm | 3.982 mm |
+| What is left of the energy when two meet in the air at 2 and at 8 m/s | less than all | 65 to 71%, 55 to 62% |
+| Ten cubes on top of each other, after 6 s | rest | the fastest corner of a box goes 0.7 mm/s |
+
+| Soft bodies, 4 small steps | Boxes | A tick |
+|---|---|---|
+| One cube on the floor | 512, 1,728 | 1.1, 1.3 ms |
+| Ten of them on top of each other | 5,120 | 3.5 ms |
+| 36 in a heap | 18,432 | 4.3 ms, at most 4.5 |
+| One in a held sheet of cotton | 512 | 2.7 ms |
+
+**What is easy to break again** where soft surfaces touch:
+
+- Which side a point is on may not be judged by each triangle alone: just above one face it is deep behind the next one around the edge, and was thrown sideways with more than twice its energy. Only the nearest place of the whole
+  surface tells. So all pairs within reach are looked at, also those that do not touch, and a point has one contact with each body.
+- For a group of fine steps a contact is a plane, taken where both will be in the middle of it. One that stayed for a whole small step fed what swung.
+- It goes on with the whole force that it had at last, kept as newtons for each point and body, whatever way it points now. Kept as a depth it threw things apart as soon as something else was nearest.
+- How far they slid is kept too. Held by friction at their speed alone a stack creeps by millimetres in a second.
+- A cloth has no inside. Whether it cuts through something says a line from each point of the body straight into it, as far as the body surely goes on there.
+- A cloth's threads leave little room in a fine step for what touches it, so its points get heavier under what lies on them, and may then be held as much stiffer.
+- Where a very soft surface is folded flat the way out of it means nothing (`FOLDED`): there a point makes no contact.
+
+### Balloons
+
+A closed `BodyCloth` with a `gas` is a balloon, a cushion or an air mattress. `ClothGas` says how much harder the gas pushes than the air outside, and what a cubic metre of it weighs (`air`, `helium`). All of its pressure, that
+of the air outside (101,325 Pa) too, times its room stays the same, so it pushes back harder when it is squeezed. `gas(of:at:)` tells both.
+
+- **It is blown up before the first tick**, in a world of its own: what is around stands still and is in its way, nothing weighs anything, and it grows as if in oil. What is drawn flat, as two sheets sewn together, is blown up from
+  there. What is drawn full keeps its size at any pressure, for its threads are made as much shorter as the gas will stretch them.
+- **How much it bears** (`mostPressure`) goes by how stiff the cloth is and how large it is: a ball with a radius r bears 0.8·stretch/r, which is 2.7 kPa for one of latex 30 cm across. There it is nearly twice as large as its cloth was made,
+  and beyond that nothing holds it. More is refused.
+- **The air carries it** by what it takes the place of, and half of that goes along with it. So a ball of 40 cm with helium rises at 2.4 m/s at last, and one with air falls slowly.
+- **It breathes:** what makes the room larger or smaller quickly is slowed by the sound that it makes.
+
+| What | Should be | Is |
+|---|---|---|
+| A latex ball blown up with 2 kPa | 163.3 mm in radius | 163.1 to 163.2 mm |
+| Two discs of foil with a radius of 20 cm, sewn together and blown up ([the mylar balloon](https://www.wikiwand.com/en/articles/Mylar_balloon_(geometry))) | 9.75 l, 18.3 cm high | 9.90 l, 18.8 cm |
+| A board of 10 kg on a ball: its pressure times where they touch | 98.1 N | 100.6 N |
+| … and all of its pressure times its room | the same | within 0.01% |
+| One with helium and as much load as it bears | hovers | 4 mm lower after 1 s |
+
+| Balloons, 4 small steps | Points | A tick |
+|---|---|---|
+| A ball, without gas and with it | 2,562 | 1.1, 1.4 ms |
+| | 10,242 | 2.4, 3.1 ms |
+| One on a string | 1,962 | 2.5 ms |
+
+**What is easy to break again:** two sheets that lie on each other at the seam have to begin a little apart, and count as made six layers apart, else they are taken for neighbours there and go through each other. While it is blown
+up the pressure grows by equal factors: added up evenly, a flat cushion burst open within a hundredth of a second and tangled. Cloth that gas holds taut takes almost nothing against being pushed together (`folds`).
+
+### What hangs on joints
+
+A curtain on a cord, a towel over a line and a balloon on its string pull at links that other links hold. The cloth goes in many fine steps, the joints answer once in a small step. Worked out one after the other that tore the cord: a link of a
+gram under a taut sheet swings several times until its joints answer, and a curtain of denim flung the links of its cord tens of metres apart.
+
+So before the cloth goes through a small step the equations of all joints that hang together are made ready once more, and what the cloth pulls with goes through them in every fine step (`Shaders/Weave.metal`): a link that is pulled
+gives way as far as all others let it. What pulls at all anyway, gravity among it, counts at once as the small step begins. What the cloth did to a body goes to it half at the end of that small step and half before the next.
+
+- **Only what feels the cloth** takes part: what hangs together with something that holds some of it, or that it touched in the small step before. The bits of all others stay as if there were no cloth.
+- **Near a link that holds it** the cloth does not press against things: each triangle does so only by the share of its corners that are free, and not at all against round things. So a cord can show through the first triangles that hang on it.
+- **A cord that runs through the cloth that it holds** never touches it (`ClothInput.pass`): one that sags under a straight hem lies in the middle of the sheet, was pushed to both sides at once, and its points went at 1 m/s for ever. It goes
+  by where the links begin: with their axis nearer to a triangle than half of how thick they are, where nothing holds that triangle. Other cloths still lie on the same cord.
+- **A hem far above its cord** pulls with a long arm. The joints then give way to it by at least 1/10,000 of what their bodies would do by themselves (`ROUGH`): with a tenth of that, rounding grew from one fine step to the next, and a
+  curtain held 12 cm above links of 3 cm burst.
+
+| What | Its joints open by |
+|---|---|
+| A curtain of denim, 0.32 kg, on a cord of 50 g | 0.01 mm |
+| A towel of denim over a line | 0.05 mm |
+| A balloon of 40 cm on a string of 1 g | 0.3 mm |
+
+Making the equations ready takes time: a curtain of 2,091 points takes 1.4 ms a tick alone, 3.7 on a cord of 40 links, and 6.5 on one of 400.
 
 ### What has a solver of its own
 
@@ -347,6 +458,12 @@ walls held by ties, things on joints, ropes, pieces, copies, or things that move
 - **Cloth** does not tear. A car takes it along and does not feel it, ties are not loaded by it, and while it settles all loose things stand where they begin. What is thinner than about 0.5 mm does not hold it well, and a pull of 500 N on
   a metre of it would press an edge some 0.3 mm through its middle. What hits it hard gives it up to 1% more or less than it loses, as its points are heavier then. A stiff cloth of very small triangles bends more easily than it
   should: `isSofter` says so. At most 4,095 triangles may meet at a point.
+- **Soft bodies** do not tear. A part that is thinner than a box and lies askew to the boxes is stiffer than it should be, parts nearer to each other than half a box grow together, and a surface that goes through itself
+  should be made one first. Two that begin in each other by less than a third of a box are pushed apart gently, deeper ones stay so. What meets faster than sound runs in it, 16 m/s in foam of 200 kg/m³, stays in the other for a while.
+  Something as soft as jelly or as heavy as 40 kg that is thrown into a sheet pokes through it by some millimetres at corners and folds. A column with sides a that is higher than (7.84·E·a²/(12·ρ·g))^(1/3) leans over by its own weight, and
+  that is as it should be.
+- **Balloons** lose no gas and do not burst, and all closed parts of one cloth share their gas. Dropped, one bounces for some seconds, as nothing warms up.
+- **On cords.** A heavy cloth on a very light cord, leather of 0.7 kg on 50 g, is at the limit of 4 small steps: take 8. A bare cord between two posts hums like a string for seconds.
 - **Not to hold on to:** a guest, and what ties or a group of before hold together. Their own solvers would have to know of the pull.
 - **What nothing stops,** such as the foot of a figure that walks, presses a light box into the ground when it steps on it, by up to 3 cm for one of 10 cm. It comes out again.
 - **A ball in a bowl** rests up to 3 mm beside its lowest place where the bowl is as good as flat there: 0.2 mm deep it touches facets on all sides that slope by 1.4°.
@@ -364,11 +481,11 @@ Swift (`BodyReference`), where one body follows another, against the shaders tic
 
 Exact shapes, ties and joints that are solved at once have no second text. `LinkTests` and `RopeTests` hold joints and ropes against formulas, `LinkPlanTests` solves by the order in doubles; `ExactShapeTests` and `BodyShapeTests` hold them against forms that are known (a ball in a bowl lies within 2 mm of its lowest point), `BodyHollowTests` throws rings and
 cups, `BodyTieTests` against formulas: a beam breaks at the load that its section says. `ClothTests` holds cloth against formulas (what pins bear, how a strip hangs over an edge, how fast a sheet falls) and looks for triangles that go through each other,
-`ClothFormTests` lays it over every kind of body and measures how far it is from it. `BodyWayTests` has doors and lifts, `BodyGuestTests` a lump on springs, and `VehicleGuestTests` a car against what its own solver does
+`ClothFormTests` lays it over every kind of body and measures how far it is from it, `ClothJointTests` hangs it on cords and strings. `SoftBodyTests` bends and pulls bars, stacks and throws cubes, and `BalloonTests` holds balloons against formulas. `BodyWayTests` has doors and lifts, `BodyGuestTests` a lump on springs, and `VehicleGuestTests` a car against what its own solver does
 with the same crate, ramp and pebbles.
 
-**Rules for the shaders** (`Shaders/Bodies.h`, `Press.h`, `Shapes.h`, `Exact.h`, `Bodies.metal`, `Contacts.metal`, `Exact.metal`, `Joints.metal`, `Links.metal`, `Press.metal`, `Ties.metal`, and for cloth `Cloth.h`, `Cloth.metal`,
-`ClothThings.metal`, `ClothSharp.metal`, `Away.h`):
+**Rules for the shaders** (`Shaders/Bodies.h`, `Press.h`, `Shapes.h`, `Exact.h`, `Bodies.metal`, `Contacts.metal`, `Exact.metal`, `Joints.metal`, `Links.metal`, `Press.metal`, `Ties.metal`, for cloth `Cloth.h`, `Cloth.metal`,
+`ClothThings.metal`, `ClothSharp.metal`, `Away.h`, for soft bodies and balloons `Soft.h`, `Soft.metal`, `Rubs.metal`, `Gas.metal`, and for cloth on joints `Weave.metal`):
 
 - They are compiled for the fastest maths, which takes it that no number is endless: use `FAR`, and `isLost` to look for what is not a number.
 - What two threads find in another order must not matter: pairs are sorted before anything is added up. A sum over threads is done in whole numbers.
@@ -382,6 +499,9 @@ with the same crate, ramp and pebbles.
 - Many short rounds one after another belong into one group of threads with `threadgroup_barrier` between them, not into a dispatch each, which costs 0.85 µs: nets went from 20 to 4 ms with both.
 - After a tick that halted the later ones of the same piece still run. Every kernel does nothing then, or writes zeros, and reads nothing of its own tick.
 - What makes a tick be given again may not depend on how it was given, or it never ends.
+- What stands between two barriers may be done at once and in any order. A barrier that is missing shows only now and then: of fifteen runs one came out different. On the stand-in for an NVIDIA GPU (below) `METAL_ORDER=reverse` in the
+  environment does everything between two barriers backwards, and the bits have to stay. Run each new kind of scene with it once.
+- What goes through springs in a fine step for a share d of a speed and swings with ω needs (ωh)² + 2d < 4. Say beforehand who gets how much of that: threads and boxes, contacts, slowing.
 - No search may go on without a bound. A place that is no number makes a range of cells without end, and the GPU hangs. A list that is full must halt the tick, or things pass through each other and nobody is told.
 - An argument table keeps what was set last under a number. After a change to what a kernel is given, run a test once with `MTL_SHADER_VALIDATION=1`: a kernel that reads the buffer of another one says nothing by itself.
 

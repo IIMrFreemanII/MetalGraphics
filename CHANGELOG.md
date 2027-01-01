@@ -75,6 +75,16 @@ What hangs on a thing that jumps, ropes and crates too, now goes along with the 
 
 **Breaking:** `OperationKind` has the new case `triangles`, which a `switch` over it has to name.
 
+### Soft bodies and balloons
+
+What is soft all through, such as jelly, foam and rubber, is a `BodyCloth` with a `filling` of boxes (`BodyFilling`, `SoftSettings`; `SoftFilling` in `MetalGraphicsGeometry` lays them into a closed surface), and a closed one with a `gas` (`ClothGas`) is a
+balloon or a cushion. Both push cloth, ropes and solid things, and are pushed by them: 18,000 boxes take about 4 ms a tick on an M4 Max. `RigidSettings.soft` (`RigidSoft`) and `RigidCloth.gas` make an object one, `ObjectSoft` shows what is soft, and light falls
+rightly on what is squashed (`SkinWeight(squashed:_:)`). `ClothSettings` also has latex, vinyl and foil, and `RigidSettings.bends`, `pins` and `settles` speak for cloth and soft things alike. `SoftSurface.even(edge:)` lays any surface anew in even
+triangles. A scene that has a soft thing or a balloon is saved with version 24. [docs/Physics.md](docs/Physics.md#soft-bodies).
+
+**Fixed:** cloth that hung on a rope or lay over one tore it apart. Cloth and joints that hold the same are now worked out together ([docs/Physics.md](docs/Physics.md#what-hangs-on-joints)). A cord that runs through the cloth hanging on it no longer
+makes that tremble. What holds points of cloth is as hard to turn as these are, and ropes thinner than 4 mm have fewer links of a tenth of a gram, so that a thin string weighs what it says: `RigidSettings.mass` may be as small as 0.00001 kg. So scenes in which a loose thing holds cloth, or cloth touches a rope, go another way than before; all others keep their bits.
+
 ### Skies by the hour, studios and lamps with a size
 
 A sky can be worked out from a few numbers and is kept in the scene as these: `StudioWorld.make(_:)` with `.studio(StudioSky)`, a list of soft boxes and dark cards in a dim room, or `.day(DaySky)`

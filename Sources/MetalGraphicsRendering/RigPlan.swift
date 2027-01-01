@@ -11,6 +11,10 @@ struct SkinWeight: Codable, Sendable, Equatable {
     bulge = amount
   }
   init(_ joints: SIMD4<UInt32>, _ factors: SIMD4<Float>, _ amount: Float) { (self.joints, self.factors, bulge) = (joints, factors, amount) }
+  /// Of something that its joints do not only turn, but stretch, squeeze and push askew: light falls on it by how its surface lies then. It takes nothing of an inflation.
+  init(squashed joints: SIMD4<UInt32>, _ factors: SIMD4<Float>) { (self.joints, self.factors, bulge) = (joints, factors, Self.squashed) }
+  /// What stands in place of `bulge` for one like that, or less: `SQUASHED` in Studio.metal, and in `Places.cu` of the renderer for other GPUs.
+  static let squashed: Float = -1e9
 }
 struct SkinMatrix: Sendable, Equatable {
   var x, y, z, t: SIMD4<Float>
@@ -36,7 +40,7 @@ public struct VertexMotion: Equatable, Sendable {
   var walkers: Int { walkerCount ?? 1 }
   public var count: Int { weights.count * walkers }
   /// For a renderer elsewhere, which moves the points itself: with what each point of the mesh goes, four joints and their shares, and how much of a joint's
-  /// inflation it takes along its normal.
+  /// inflation it takes along its normal; at or below -1e9 it takes none, and its normal goes by the cofactor of the four matrices together.
   public var skin: (joints: [SIMD4<UInt32>], shares: [SIMD4<Float>], bulges: [Float]) { (weights.map(\.joints), weights.map(\.factors), weights.map(\.bulge)) }
   /// The joints' matrices, column by column. The w of the first three is a shift for a point that takes all of the inflation, and that of the last the inflation.
   public var joints: [simd_float4x4] { matrices.map { simd_float4x4($0.x, $0.y, $0.z, $0.t) } }
@@ -47,6 +51,7 @@ public struct VertexMotion: Equatable, Sendable {
     let i = dst % mesh.positions.count
     let base = dst / mesh.positions.count * 12
     let w = weights[i]
+    if w.bulge <= SkinWeight.squashed { return squashed(mesh.positions[i], mesh.normals[i], w, base) }
     var position = V3.zero, normal = V3.zero
     for j in 0..<4 where w.factors[j] > 0 {
       let mat = matrices[base + Int(w.joints[j])]
@@ -56,6 +61,18 @@ public struct VertexMotion: Equatable, Sendable {
       normal += mat.rotate(mesh.normals[i]) * w.factors[j]
     }
     return (position, normal)
+  }
+  private func squashed(_ p: V3, _ n: V3, _ w: SkinWeight, _ base: Int) -> (position: V3, normal: V3) {
+    var x = SIMD4<Float>.zero, y = x, z = x, t = x
+    for j in 0..<4 where w.factors[j] > 0 {
+      let m = matrices[base + Int(w.joints[j])], share = w.factors[j]
+      x += m.x * share
+      y += m.y * share
+      z += m.z * share
+      t += m.t * share
+    }
+    let to = x * p.x + y * p.y + z * p.z + t, a = V3(x.x, x.y, x.z), b = V3(y.x, y.y, y.z), c = V3(z.x, z.y, z.z)
+    return ([to.x, to.y, to.z], cross(b, c) * n.x + cross(c, a) * n.y + cross(a, b) * n.z)
   }
 }
 extension SceneObject {

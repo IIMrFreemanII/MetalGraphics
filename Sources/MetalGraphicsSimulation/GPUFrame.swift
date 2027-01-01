@@ -10,7 +10,8 @@ import Metal
 open class GPUFrame: @unchecked Sendable {
   package let allocator: any MTL4CommandAllocator
   package let command: any MTL4CommandBuffer
-  package let table: any MTL4ArgumentTable
+  /// What the kernels are given: a list of buffers for each lot of them that take turns, so that only what changes is set again.
+  package private(set) var tables: [any MTL4ArgumentTable]
   package let residency: any MTLResidencySet
   /// Where the times of its passes go: a heap that the frames of a solver share, and the first place of this one.
   package var clock: (heap: any MTL4CounterHeap, first: Int)?
@@ -41,12 +42,18 @@ open class GPUFrame: @unchecked Sendable {
     guard let allocator = device.makeCommandAllocator(), let command = device.makeCommandBuffer() else { throw SimulationError("The GPU takes no more work.") }
     self.allocator = allocator
     self.command = command
-    let layout = MTL4ArgumentTableDescriptor()
-    (layout.maxBufferBindCount, layout.maxTextureBindCount, layout.initializeBindings) = (16, 6, true)
-    table = try device.makeArgumentTable(descriptor: layout)
+    tables = [try Self.table(device)]
     residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
     frequency = device.queryTimestampFrequency()
   }
+
+  private static func table(_ device: any MTLDevice) throws -> any MTL4ArgumentTable {
+    let layout = MTL4ArgumentTableDescriptor()
+    (layout.maxBufferBindCount, layout.maxTextureBindCount, layout.initializeBindings) = (16, 6, true)
+    return try device.makeArgumentTable(descriptor: layout)
+  }
+  /// Gives it more lists, before anything is put into it.
+  package func add(tables more: Int, _ device: any MTLDevice) throws { for _ in 0..<more { tables.append(try Self.table(device)) } }
 
   package func begin() {
     residency.removeAllAllocations()
@@ -90,13 +97,16 @@ package struct GPUPass {
   package let encoder: any MTL4ComputeCommandEncoder
   package let frame: GPUFrame
   package let pipelines: GPUPipelines
-  package var table: any MTL4ArgumentTable { frame.table }
+  package let table: any MTL4ArgumentTable
 
-  package init(_ encoder: any MTL4ComputeCommandEncoder, _ frame: GPUFrame, _ pipelines: GPUPipelines) {
+  package init(_ encoder: any MTL4ComputeCommandEncoder, _ frame: GPUFrame, _ pipelines: GPUPipelines, table: Int = 0) {
     self.encoder = encoder
     self.frame = frame
     self.pipelines = pipelines
+    self.table = frame.tables[table]
   }
+  /// The same for passes that have a list of buffers of their own.
+  package func beside(_ table: Int) -> GPUPass { GPUPass(encoder, frame, pipelines, table: table) }
   package func textures(_ list: any MTLTexture...) { for (i, t) in list.enumerated() { table.setTexture(t.gpuResourceID, index: i) } }
   package func buffer(_ name: String, _ index: Int, offset: Int = 0) { table.setAddress(frame.address(name) + UInt64(offset), index: index) }
   package func barrier() { encoder.barrier(afterEncoderStages: .dispatch, beforeEncoderStages: .dispatch) }

@@ -8,8 +8,8 @@ import Metal
 import os
 import simd
 
-private let bodyKernels = KernelSet(.module, files: ["Bodies.metal", "Cloth.metal", "ClothSharp.metal", "ClothThings.metal", "Contacts.metal", "Exact.metal", "Joints.metal", "Links.metal", "Press.metal", "Ties.metal"],
-                                  headers: ["Bodies.h", "Press.h", "Shapes.h", "Away.h", "Exact.h", "Cloth.h"], prefix: "body")
+private let bodyKernels = KernelSet(.module, files: ["Bodies.metal", "Cloth.metal", "ClothSharp.metal", "ClothThings.metal", "Contacts.metal", "Exact.metal", "Gas.metal", "Joints.metal", "Links.metal", "Press.metal", "Rubs.metal", "Soft.metal", "Ties.metal", "Weave.metal"],
+                                  headers: ["Bodies.h", "Press.h", "Shapes.h", "Away.h", "Exact.h", "Links.h", "Cloth.h", "Soft.h"], prefix: "body")
 
 /// Where all bodies are at one tick, as `RigidPoseBuffer` has it. Once nobody holds its memory any more it is used for another tick.
 final class BodySlice {
@@ -154,7 +154,7 @@ final class BodySolver {
   /// What joints need that are solved at once, when there are any.
   private let linked: LinkRoom?
   /// What cloth needs, when there is any.
-  private let clothed: ClothRoom?
+  let clothed: ClothRoom?
   /// What hangs together, as `dims` has it.
   private var hanging: UUID?
   /// In how many parts a tick is done, each with a look of its own at what touches: 1, 2 or 4. When it has to be another number it is given again.
@@ -170,13 +170,13 @@ final class BodySolver {
   private var groups: Int { input.count - input.first }
   private var jointCount: Int { input.joints.count / 6 }
   /// What joints leave for the next tick, in bytes.
-  private var pulls: Int { input.links.map { 16 * $0.kept } ?? 32 * jointCount }
+  private var pulls: Int { input.links.map { 16 * $0.kept(besideCloth: input.cloth != nil) } ?? 32 * jointCount }
 
   init(_ input: BodyInput, gravity: R3, steps: Int, first: Int = 0, on device: any MTLDevice) throws {
     (self.input, self.steps, self.first, self.device) = (input, steps, first, device)
     pipelines = try bodyKernels.pipelines(on: device)
     work = try GPUWork(on: device)
-    frames = try (0..<Self.ahead).map { _ in try GPUFrame(device) }
+    frames = try Self.frames(input, device)
     residency = try device.makeResidencySet(descriptor: MTLResidencySetDescriptor())
     let n = input.count
     var cells = 256
@@ -234,7 +234,8 @@ final class BodySolver {
       let nodes = l.plan.nodes.count
       return try LinkRoom(input: l, joints: fixed(l.rows), members: fixed(l.members), holds: fixed(l.holds), order: fixed(l.plan.nodes), later: fixed(l.plan.links), targets: fixed(l.plan.targets), takes: fixed(l.plan.takes),
                           rounds: fixed(l.plan.rows), light: own(16 * n), sums: own(32 * nodes),
-                          nodes: own(LinkRoom.node * nodes), links: own(LinkRoom.link * l.plan.links.count), said: own(LinkRoom.said * l.count), worst: own(4 * l.count))
+                          nodes: own(LinkRoom.node * nodes), links: own(LinkRoom.link * l.plan.links.count), said: own(LinkRoom.said * l.count), worst: own(4 * l.count), 
+                          woven: input.cloth == nil ? nil : LinkRoom.Woven(pulled: own(32 * nodes), count: fixed([U4(UInt32(nodes), UInt32(l.bodies.count), UInt32(l.plan.rounds.count), 0)]), wholes: fixed(l.wholes), awake: own(4 * (l.wholeCount + 1))))
     }
     clothed = try input.cloth.map { try ClothRoom($0, bodies: n, on: device) { try Self.own($0, device) } }
     for b in made + (clothed.map { $0.still + $0.grown } ?? []) { residency.addAllocation(b) }
@@ -313,6 +314,15 @@ final class BodySolver {
   }
   /// How large a slice is, in bytes: 64 for each body, and behind them the cloth.
   var slice: Int { 64 * count + (input.cloth.map { ClothRoom.bytes($0).all } ?? 0) }
+  /// What the pieces need that are on their way at once. The kernels of soft bodies have three lists of buffers of their own.
+  private static func frames(_ input: BodyInput, _ device: any MTLDevice) throws -> [GPUFrame] {
+    try (0..<ahead).map { _ in
+      let frame = try GPUFrame(device)
+      let tables = input.cloth.map { ClothRoom.tables($0) + (input.links == nil ? 0 : 1) } ?? 0
+      if tables > 0 { try frame.add(tables: tables, device) }
+      return frame
+    }
+  }
   /// Work beside the ticks, while nothing else is on its way, and waits for it.
   private func run(_ frame: GPUFrame? = nil, _ body: (any MTL4ComputeCommandEncoder, GPUFrame) throws -> Void) throws {
     let frame = try frame ?? GPUFrame(device)
@@ -335,18 +345,31 @@ final class BodySolver {
   func start() throws -> State {
     State(slice: input.state.withUnsafeBytes { Data($0) } + (input.cloth.map(ClothRoom.start) ?? Data()), spans: Data(count: 8 * count), pulls: Data(count: pulls), strain: try settled())
   }
-  /// The cloths that had ticks before the first one begin as they are after these: `cloth` is what a slice of such a world has behind its bodies.
-  func begin(with cloth: UnsafeRawPointer, _ state: inout State) {
-    guard let input = input.cloth else { return }
+  /// The cloths begin as they were at the end of the world before (`BodyWorld.before`), whose slice has them there, while nothing is on its way.
+  func begin(after before: BodySolver, _ cloth: UnsafeRawPointer, _ state: inout State) {
+    guard let input = input.cloth, let last = before.input.cloth, let clothed else { return }
     let sizes = ClothRoom.bytes(input), begin = 64 * count
     func take(_ range: Range<Int>) { state.slice.replaceSubrange(begin + range.lowerBound..<begin + range.upperBound, with: UnsafeRawBufferPointer(start: cloth + range.lowerBound, count: range.count)) }
-    for one in input.cloths where one.settles {
+    for (number, (one, was)) in zip(input.cloths, last.cloths).enumerated() where one.gas != nil || was.before == .settles {
+      let points = cloth.assumingMemoryBound(to: ClothInput.Point.self)
       take(32 * one.points.lowerBound..<32 * one.points.upperBound)
+      // What was only blown up there is as fast as it was given.
+      if was.before != .settles {
+        state.slice.withUnsafeMutableBytes { bytes in
+          for i in one.points { bytes.storeBytes(of: points[i].moved(to: points[i].place, speed: input.state[i].speed), toByteOffset: begin + 32 * i, as: ClothInput.Point.self) }
+        }
+      }
       take(sizes.likes + 8 * one.triangles.lowerBound..<sizes.likes + 8 * one.triangles.upperBound)
       take(sizes.lies + 4 * one.points.lowerBound..<sizes.lies + 4 * one.points.upperBound)
+      if let k = one.blown {
+        clothed.shut(number, room: was.isBlowing ? input.room(of: one) { points[$0] } : before.clothed!.gas!.shut[k]) { points[$0] }
+      }
+      guard let body = one.soft.map({ input.soft!.bodies[$0] }) else { continue }
+      take(sizes.nodes + 32 * body.nodes.lowerBound..<sizes.nodes + 32 * body.nodes.upperBound)
+      take(sizes.kept + SoftRoom.memory * body.cells.lowerBound..<sizes.kept + SoftRoom.memory * body.cells.upperBound)
     }
     // How often they go through themselves is known too, but only when no other cloth had to stand.
-    if input.cloths.allSatisfy(\.settles) { take(sizes.tangles..<sizes.lies) }
+    if last.cloths.allSatisfy({ $0.before != .stands }) { take(sizes.tangles..<sizes.lies) }
   }
   /// What ties bear before the first tick: the weight of what hangs on something that stands, and what a whole pulls apart that spins.
   private func settled() throws -> Data {
@@ -439,7 +462,7 @@ final class BodySolver {
   func restart() throws {
     work.settle()
     work = try GPUWork(on: device)
-    frames = try (0..<Self.ahead).map { _ in try GPUFrame(device) }
+    frames = try Self.frames(input, device)
     work.queue.addResidencySet(residency)
   }
   /// Waits for a piece.
@@ -588,7 +611,7 @@ final class BodySolver {
     var cloth = clothed.map { ClothRoom.Pass(run, $0, sheets: (k * looks + look) * MemoryLayout<ClothRoom.Sheets>.stride, level: order.finer) }
     let clothFrom = 64 * n, lent = clothed.map { _ in
       ClothRoom.Bodies(state: to, dims: dims, tags: clothTags, geometry: geometry, bounds: bounds, base: base, given: given, ctl: ctl, light: linked?.light ?? dims, lightFrom: linked == nil ? 16 * n : 0,
-                       world: (k * looks + look) * MemoryLayout<World>.stride)
+                       world: (k * looks + look) * MemoryLayout<World>.stride, linked: linked.map { ($0, new.pulls) })
     }
     /// What every kernel of the bodies is told, after those of cloth.
     func back() {
@@ -607,7 +630,7 @@ final class BodySolver {
     }
     if let links = input.links {
       set([9: old.pulls, 12: new.pulls])
-      row("bodyLinkStart", links.kept)
+      row("bodyLinkStart", links.kept(besideCloth: cloth != nil))
       if links.snaps, isLast, let linked {
         set([8: linked.worst])
         row("bodyLinkCalm", links.count)
@@ -741,8 +764,8 @@ final class BodySolver {
         press(how, kernel, kernel + "Last")
       }
       func round(_ r: Int, _ part: Int) { table.setAddress(linked.rounds.gpuAddress + UInt64(16 * (2 * r + part)), index: 4) }
-      /// All joints at once, with all that touches what they hold.
-      func solve(_ how: Int) {
+      /// The equations of all joints at once, with all that touches what they hold, and what comes out.
+      func work(_ how: Int) {
         set([3: linked.sums, 6: linked.joints, 7: linked.nodes, 9: linked.links, 10: linked.members])
         pass(0, how)
         row("bodyLinkNode", links.bodies.count)
@@ -773,6 +796,10 @@ final class BodySolver {
           row("bodyLinkSolve", x.nodes.count)
           run.barrier()
         }
+      }
+      /// Works them out, and gives it to the bodies and the joints.
+      func solve(_ how: Int) {
+        work(how)
         set([6: linked.joints, 10: linked.members])
         pass(0, how)
         row("bodyLinkApply", links.count)
@@ -798,7 +825,20 @@ final class BodySolver {
         if step == 0 { touch("bodyLinkPress", Self.again, linked.sums, linked.sums) }
         set([3: linked.sums, 8: base, 10: linked.members, 11: linked.holds])
         row("bodyLinkPull", links.bodies.count)
+        if let woven = linked.woven {
+          set([7: woven.awake])
+          row("bodyLinkSleep", links.wholeCount + 1)
+        }
         run.barrier()
+        if let woven = linked.woven {
+          set([6: woven.wholes])
+          row("bodyLinkLoad", links.bodies.count)
+          run.barrier()
+          // How all would go on if the cloth did nothing more, and how each gives way when it does. That none feels it is the same to these kernels as a tick that came to a halt.
+          set([5: woven.awake])
+          work(Self.again)
+          set([5: ctl])
+        }
         weave(step)
         touch("bodyLinkPress", Self.apart, linked.sums, linked.sums)
         solve(Self.apart)

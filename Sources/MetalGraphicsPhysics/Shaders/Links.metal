@@ -1,5 +1,7 @@
 #include "Press.h"
+#include "Links.h"
 using namespace bodies;
+using namespace chains;
 // Joints, all that hang together at once (docs/Physics.md ▸ Joints, all at once).
 //
 // Bodies and joints are the nodes of one system of equations, with six numbers each: how much faster a body goes and turns, and how much harder a joint pushes and twists. A node has its own part of the
@@ -37,33 +39,14 @@ constant uint LIMIT=1, MOTOR=2, SIDE=4;
 // whether it gave way. What lies along the way that is free is a number of its own: as a part of one push that is kept through all turns it would get into ways that nothing holds. Then for each body one row: how
 // much loads it.
 
-constant uint NODE=48, LINK=36;   // how many numbers each has
-constant uint RIGHT=36, ANSWER=42; // where the right side of a node is, and what comes out
-constant uint LINKED=4;           // more links than this, and the threads of a group share them
 constant float SCALED=4;          // how much more a body resists turning by what loads it: a pull at the end of a light link would turn it too far for one small step
 constant float SHARE=0.2f;        // how much of what is wrong goes in a small step
 constant float FAST=3;            // but no faster than this, m/s
 constant float YIELDS=1e-5f;      // how far in m a joint gives way under all that hangs on it: joints that hold the same twice over would push against each other for ever
 constant float FLOOR=1e-5f;       // and at least this share of how its bodies give way, for floats
+constant float ROUGH=1e-4f;       // and this while cloth pulls: with 1e-5 a curtain 12 cm above links of 3 cm burst, and with 3e-4 a thin cord trembles
 constant float DEEPEST=0.002f;    // no deeper than this in m does what pulls at a rope press it into something
 constant float GRIPS=0.005f;      // so far has something to slide until friction holds it in full: one that is there at once would brake a rope that slides over a beam
-
-static float3 at3(device const float* m) { return float3(m[0],m[1],m[2]); }
-static void put3(device float* m,float3 v) { m[0]=v.x; m[1]=v.y; m[2]=v.z; }
-struct Six { float3 v,w; };
-static Six six(float3 v,float3 w) { Six x; x.v=v; x.w=w; return x; }
-static Six six(device const float* m) { return six(at3(m),at3(m+3)); }
-static Six times(device const float* m,Six x) {
-  float o[6];
-  for(uint p=0;p<6;p++) o[p]=dot(at3(m+6*p),x.v)+dot(at3(m+6*p+3),x.w);
-  return six(float3(o[0],o[1],o[2]),float3(o[3],o[4],o[5]));
-}
-// The same with its rows as columns.
-static Six across(device const float* m,Six x) {
-  float3 v=x.v.x*at3(m)+x.v.y*at3(m+6)+x.v.z*at3(m+12)+x.w.x*at3(m+18)+x.w.y*at3(m+24)+x.w.z*at3(m+30);
-  float3 u=x.v.x*at3(m+3)+x.v.y*at3(m+9)+x.v.z*at3(m+15)+x.w.x*at3(m+21)+x.w.y*at3(m+27)+x.w.z*at3(m+33);
-  return six(v,u);
-}
 
 // MARK: a tick begins
 
@@ -556,6 +539,8 @@ kernel void bodyLinkSay(WORLD,STATE,PASS,CTL,JOINTS,NODES,LINKS,device const flo
     // So soft that all that hangs on it moves it by YIELDS, or what it holds when that is more.
     float least=j.who.w*9.81f*h,ratio=turns/gives_,yields=SHARE*YIELDS/h;
     float moves=max(yields/max(length(along),least),max(FLOOR*gives_,SHARE*j.gives.z/(h*h))),leans=max(yields*ratio/max(length(about)*sqrt(ratio),least),FLOOR*turns);
+    // What the cloth pulls with goes through these dozens of times in a small step: what rounding adds must not grow.
+    if(pass.y==AGAIN) { moves=max(moves,ROUGH*gives_); leans=max(leans,ROUGH*turns); }
     float3 v=s[2*n+i].xyz+cross(s[3*n+i].xyz,f.ra)-s[2*n+k].xyz-cross(s[3*n+k].xyz,f.rb),spin=s[3*n+i].xyz-s[3*n+k].xyz;
     float3 u=float3(dot(f.x,v),dot(y,v),dot(f.z,v)),o=float3(dot(f.x,spin),dot(y,spin),dot(f.z,spin)),e=float3(dot(f.x,f.e),dot(y,f.e),dot(f.z,f.e));
     // How it is turned beside how it was.
@@ -653,20 +638,6 @@ static void reduce(device float* nodes,device const uint4* takes,device float* l
   }
   device float* to=(isNode ? nodes+NODE*t.x : links+LINK*t.x)+c;
   for(uint r=0;r<6;r++) { float v=r<3 ? all.v[r] : all.w[r-3]; to[6*r]=t.w!=0 ? -v : to[6*r]-v; }
-}
-// order: the number of the body or joint of each node, 1 for a body, where its links begin and how many these are; later: the node at the other end of each link. What goes last is known first.
-static void solve(device float* nodes,device const float* links,device const uint4* order,device const uint* later,uint node) {
-  device float* m=nodes+NODE*node;
-  uint4 o=order[node];
-  Six x=six(m+RIGHT);
-  for(uint k=o.z;k<o.z+o.w;k++) {
-    Six y=times(links+LINK*k,six(nodes+NODE*later[k]+ANSWER));
-    x.v-=y.v;
-    x.w-=y.w;
-  }
-  x=times(m,x);
-  put3(m+ANSWER,x.v);
-  put3(m+ANSWER+3,x.w);
 }
 // Rounds with many nodes have a kernel for each of their parts. pass: the first node of the round, or the first target and how many of them are nodes.
 kernel void bodyLinkInvert(PASS,CTL,NODES,ORDER,ID) {

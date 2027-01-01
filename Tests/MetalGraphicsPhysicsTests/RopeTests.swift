@@ -45,6 +45,9 @@ final class RopeTests: XCTestCase {
     // None is shorter than the rope is thick, and there are four at least.
     XCTAssertEqual(BodyRope.count(length: 1, radius: 0.01, asked: 900), 50)
     XCTAssertEqual(BodyRope.count(length: 0.05, radius: 0.02), 4)
+    // A string of 2 mm weighs 2.5 g a metre, so that a link of a tenth of a gram is 4 cm long. A thread has 16.
+    XCTAssertEqual(BodyRope.count(length: 1.5, radius: 0.001), 38)
+    XCTAssertEqual(BodyRope.count(length: 1, radius: 0.0003), 16)
   }
 
   /// The line has the length that was asked for, goes from end to end, and lies in its formula's.

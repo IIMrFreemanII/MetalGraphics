@@ -70,11 +70,11 @@ struct ReliefBend {
   /// The normal in the mesh's own space, and how much of the inflation the seed takes.
   var way: SIMD4<Float>
 
-  /// `bulge` is how much of the inflation it takes.
+  /// `bulge` is how much of the inflation it takes: none of it at or below -1e9, as what is squashed has it.
   init(joints: SIMD4<UInt32> = .zero, shares: SIMD4<Float> = [1, 0, 0, 0], bulge: Float = 0, normal: SIMD3<Float> = .zero) {
     self.joints.0 = joints
     self.shares.0 = shares
-    way = SIMD4(normal, bulge)
+    way = SIMD4(normal, bulge > -1e9 ? bulge : 0)
   }
   /// Halfway between two. The same two give the same bits in either order, so that both sides of a seam stay together.
   init(between a: Self, _ b: Self) {
