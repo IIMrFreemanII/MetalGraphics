@@ -179,13 +179,33 @@ public struct RigidCloth: Codable, Equatable, Hashable, Sendable {
   public var pins: [Pin]
   /// How many seconds are worked out before the first picture, while all else stands still, so that it hangs or lies there already.
   public var settles: Float
-  public init(fabric: ClothSettings = .cotton, pins: [Pin] = [], settles: Float = 0) { (self.fabric, self.pins, self.settles) = (fabric, pins, settles) }
+  /// What is in it, when it is closed all around: then it is a balloon, a cushion or an air mattress. Nil: air goes through it.
+  public var gas: ClothGas?
+  public init(fabric: ClothSettings = .cotton, pins: [Pin] = [], settles: Float = 0, gas: ClothGas? = nil) { (self.fabric, self.pins, self.settles, self.gas) = (fabric, pins, settles, gas) }
 
   /// The most seconds that it can take to settle.
   public static let longest: Float = 60
-  var isValid: Bool {
-    fabric.isValid && (0...Self.longest).contains(settles) && pins.count <= 64 && pins.allSatisfy { (1...200).contains($0.points.count) && (0...100).contains($0.within ?? 0) }
+  static func isValid(_ pins: [Pin], _ settles: Float) -> Bool {
+    (0...longest).contains(settles) && pins.count <= 64 && pins.allSatisfy { (1...200).contains($0.points.count) && (0...100).contains($0.within ?? 0) }
   }
+  var isValid: Bool { fabric.isValid && gas?.isValid != false && Self.isValid(pins, settles) }
+}
+
+/// What makes a thing soft all through, as jelly, foam and rubber are: it is filled with boxes, which are stretched, squeezed and pushed askew, and its mesh goes along with them (`BodyFilling`).
+public struct RigidSoft: Codable, Equatable, Hashable, Sendable {
+  public var material: SoftSettings
+  /// How long the sides of its boxes are, in metres. None: so long that it has about `usual` of them.
+  public var cell: Float?
+  /// Where something holds it. Of two that name the same place the first one does.
+  public var pins: [RigidCloth.Pin]
+  /// How many seconds are worked out before the first picture, while all else stands still, so that it lies or hangs there already.
+  public var settles: Float
+  public init(material: SoftSettings = .foam, cell: Float? = nil, pins: [RigidCloth.Pin] = [], settles: Float = 0) {
+    (self.material, self.cell, self.pins, self.settles) = (material, cell, pins, settles)
+  }
+
+  public static let usual: Float = 1500
+  var isValid: Bool { material.isValid && (0.0001...100).contains(cell ?? 1) && RigidCloth.isValid(pins, settles) }
 }
 
 public struct RigidSettings: Codable, Equatable, Sendable {
@@ -206,14 +226,17 @@ public struct RigidSettings: Codable, Equatable, Sendable {
   public var rope: RigidRope?
   /// Makes it cloth. Then `mass` says only that it is loose, and `friction` nothing: its fabric has a weight and a grip. Whoever makes the bodies does it, by `BodyCloth`.
   public var cloth: RigidCloth?
+  /// Makes it soft all through. Then too `mass` says only that it is loose, and `friction` nothing: its material has a weight and a grip.
+  public var soft: RigidSoft?
   public init(mass: Float = 1) { (self.mass, rolling) = (mass, mass > 0 ? 0.01 : 0) }
 
   public func validate() throws {
-    guard mass == 0 || (0.001...1e6).contains(mass), (0...4).contains(friction),
+    guard mass == 0 || (0.00001...1e6).contains(mass), (0...4).contains(friction),
       (0...1).contains(restitution), (0...1).contains(rolling ?? 0),
       bond.map({ mass > 0 && $0.isValid }) ?? true,
       rope.map({ mass > 0 && $0.isValid && bond == nil && pieces == nil && joints.isEmpty }) ?? true,
       cloth.map({ mass > 0 && $0.isValid && bond == nil && pieces == nil && rope == nil && joints.isEmpty }) ?? true,
+      soft.map({ mass > 0 && $0.isValid && bond == nil && pieces == nil && rope == nil && cloth == nil && joints.isEmpty }) ?? true,
       length(velocity) <= 10000, length(angular) <= 1000, proxy != .plane || mass == 0,
       joints.allSatisfy(\.isValid),
       impulses.allSatisfy({
@@ -222,6 +245,16 @@ public struct RigidSettings: Codable, Equatable, Sendable {
       })
     else { throw ComputeError.invalidBatch }
   }
+}
+extension RigidSettings {
+  /// Whether each point of it goes its own way, as those of cloth and of what is soft do: then it is no solid body.
+  public var bends: Bool { cloth != nil || soft != nil }
+  /// What holds such a thing, and how many seconds it settles.
+  public var pins: [RigidCloth.Pin] {
+    get { cloth?.pins ?? soft?.pins ?? [] }
+    set { if cloth != nil { cloth!.pins = newValue } else { soft?.pins = newValue } }
+  }
+  public var settles: Float { cloth?.settles ?? soft?.settles ?? 0 }
 }
 public struct RigidBody: Sendable {
   public let id: UUID
@@ -303,8 +336,8 @@ struct RigidInput {
   var bonds = [UUID]()
   /// `free` are the bodies that something else moves, and that no bond holds. `most` is how many there may be, those that stand for a group included. With `shares`, hulls that are alike are
   /// one in `geometry`, and boxes are not in it: their sizes say all. `guests` are made of some of the bodies too, and what stands for each comes after the groups. `room` is for so many more
-  /// behind all these, without a mass.
-  init(_ bodies: [RigidBody], free: Set<Int> = [], most: Int = 4096, shares: Bool = false, guests: [BodyGuest] = [], room: Int = 0) throws {
+  /// behind all these, without a mass. `turning` is by how much some are harder to turn around each of their axes than their shape says, in kg·m².
+  init(_ bodies: [RigidBody], free: Set<Int> = [], most: Int = 4096, shares: Bool = false, guests: [BodyGuest] = [], room: Int = 0, turning: [Int: R3] = [:]) throws {
     guard (1...most).contains(bodies.count), Set(bodies.map(\.id)).count == bodies.count else {
       throw ComputeError.invalidBatch
     }
@@ -404,6 +437,7 @@ struct RigidInput {
       }
       diameter = max(diameter, 2 * d.z)
       shapes[i] = R4(d, inv)
+      if let more = turning[i] { inertia += more * inv }
       shapes[i + n] = R4(R3(repeating: inv) / simd_max(inertia, R3(repeating: 1e-10)), 0)
       attributes.append(U4(kind, UInt32(offset), c.group, c.mask))
       for j in c.joints {

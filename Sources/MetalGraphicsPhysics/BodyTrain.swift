@@ -74,7 +74,12 @@ struct BodyTrain {
       rows[count + driven[h]] = to[h].rotation.normalized.vector
     }
     guard let cloth else { return }
-    let points = (state + 64 * count).assumingMemoryBound(to: ClothInput.Point.self)
-    for k in cloths { for i in cloth.cloths[k].points { points[i] = points[i].moved(to: there(points[i].place), speed: turn.act(points[i].speed)) } }
+    let points = (state + 64 * count).assumingMemoryBound(to: ClothInput.Point.self), nodes = (state + 64 * count + ClothRoom.bytes(cloth).nodes).assumingMemoryBound(to: ClothInput.Point.self)
+    for k in cloths {
+      let one = cloth.cloths[k]
+      for i in one.points { points[i] = points[i].moved(to: there(points[i].place), speed: turn.act(points[i].speed)) }
+      guard let body = one.soft else { continue }
+      for i in cloth.soft!.bodies[body].nodes { nodes[i] = nodes[i].moved(to: there(nodes[i].place), speed: turn.act(nodes[i].speed)) }
+    }
   }
 }

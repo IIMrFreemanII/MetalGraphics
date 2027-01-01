@@ -17,11 +17,14 @@ public struct BodyRope: Sendable {
   public static func stiffness(radius: Float) -> Float { 5e6 * bends(radius) }
   /// The second moment of area of a round section.
   private static func bends(_ radius: Float) -> Float { .pi / 4 * radius * radius * radius * radius }
-  /// How many links a rope has: each is about five times as long as the rope's radius, and there are no more than 300 unless somebody asks for it. None is shorter than the rope is thick.
+  /// How many links a rope has: each is about five times as long as the rope's radius, and there are no more than 300 unless somebody asks for it. None is shorter than the rope is thick. Those of a string thinner than 4 mm are
+  /// longer, so that each weighs a tenth of a gram, as long as there are at least 16: the lighter a link is, the more a load makes the string longer.
   public static func count(length: Float, radius: Float, asked: Int? = nil) -> Int {
-    let most = max(4, Int(min(length / (2 * radius), 4096)))
-    return min(max(asked ?? Int((length / max(5 * radius, length / 300)).rounded()), 4), most)
+    let most = max(4, Int(min(length / (2 * radius), 4096))), each = max(5 * radius, length / 300, min(Self.light / weight(radius: radius), length / 16))
+    return min(max(asked ?? Int((length / each).rounded()), 4), most)
   }
+  /// In kg: what a link should weigh, and the least that one may.
+  private static let light: Float = 1e-4, lightest: Float = 1e-5
 
   /// `joints` are where links meet, as `RopeLine.even` gives them. `settings.rope` says what it is like and what it weighs; both ends are loose until they are tied.
   public init(through joints: [SIMD3<Float>], isClosed: Bool = false, radius: Float, settings: RigidSettings) {
@@ -40,7 +43,7 @@ public struct BodyRope: Sendable {
       turn = (Self.turn(way, next) * turn).normalized
       way = next
       let share = lengths[i] / whole, place = joints[i] + ways[i] / 2
-      own.mass = min(max(weight * lengths[i], 0.001), 1e6)
+      own.mass = min(max(weight * lengths[i], Self.lightest), 1e6)
       own.velocity = settings.velocity + simd_cross(settings.angular, place - middle)
       own.impulses = settings.impulses.filter { $0.lever == .zero }.map { RigidImpulse(tick: $0.tick, impulse: $0.impulse * share) }
       bodies.append(RigidBody(shape: .capsule(radius: radius, halfLength: lengths[i] / 2), position: place, rotation: turn, settings: own))

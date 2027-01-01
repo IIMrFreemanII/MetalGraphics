@@ -14,9 +14,21 @@ static Vertex poseVertex(Vertex v, float4x4 m, float bulge) {
   v.n.xyz = r*v.n.xyz;
   return v;
 }
+// What is stretched, squeezed and pushed askew, and not only turned: its normal goes by the cofactor of the matrices together. `SkinWeight.squashed` stands in place of how much it bulges.
+constant float SQUASHED=-1e9f;
+static __attribute__((noinline)) Vertex poseSquashed(SkinInput s, device const float4x4* palette) {
+  float4x4 m=float4x4(0);
+  for(uint k=0;k<4;k++) if(s.weight[k]>0) {
+    float4x4 one=palette[s.refs[k]];
+    for(uint c=0;c<4;c++) m[c]+=one[c]*s.weight[k];
+  }
+  float3 a=m[0].xyz,b=m[1].xyz,c=m[2].xyz,n=s.rest.n.xyz,to=cross(b,c)*n.x+cross(c,a)*n.y+cross(a,b)*n.z;
+  return {float4(a*s.rest.p.x+b*s.rest.p.y+c*s.rest.p.z+m[3].xyz,s.rest.p.w),float4(length_squared(to)>1e-20f ? normalize(to) : n,s.rest.n.w)};
+}
 kernel void poseSkin(uint i [[thread_position_in_grid]], device Vertex* out [[buffer(0)]],
                      device const SkinInput* bind [[buffer(1)]], device const float4x4* palette [[buffer(2)]]) {
   SkinInput s=bind[i];
+  if(s.bulge<=SQUASHED) { out[s.destination]=poseSquashed(s,palette); return; }
   float3 p=0,n=0;
   for(uint k=0;k<4;k++) if(s.weight[k]>0){
     Vertex v=poseVertex(s.rest,palette[s.refs[k]],s.bulge);

@@ -161,7 +161,7 @@ public final class BodyWorld: SolidWorld {
   private var torn = [Int: Int]()
   /// The tick that was asked for last.
   private var asked = 0
-  /// How many ticks the cloths get before the first one (`BodyCloth.settles`), and the world in which they do, until that is done.
+  /// How many ticks the cloths get before the first one (`BodyCloth.settles`), and the world in which they do, or in which they are only blown up, until that is done.
   public let settles: Int
   private var before: BodyWorld?
   /// How often macOS stopped the GPU since the last tick that was done.
@@ -175,9 +175,10 @@ public final class BodyWorld: SolidWorld {
   public convenience init(_ bodies: [RigidBody], ties: [BodyTie] = [], gravity: SIMD3<Float> = [0, -9.81, 0], duration: Int = 720, steps: Int = 4, driven: [Int] = [], guests: [BodyGuest] = [],
                           cloths: [BodyCloth] = [], linked: Bool = true, on device: (any MTLDevice)? = nil) throws {
     try self.init(bodies, ties, gravity, duration, steps, driven, guests, cloths, linked, device, settles: cloths.map(\.settles).max() ?? 0)
+    before = try Self.before(bodies, cloths, settles, gravity, steps, linked, solver.device)
   }
   private init(_ bodies: [RigidBody], _ ties: [BodyTie], _ gravity: SIMD3<Float>, _ duration: Int, _ steps: Int, _ driven: [Int], _ guests: [BodyGuest], _ cloths: [BodyCloth], _ linked: Bool,
-               _ device: (any MTLDevice)?, settles: Int, first: Int = 0) throws {
+               _ device: (any MTLDevice)?, settles: Int = 0, first: Int = 0) throws {
     guard (1...Self.longest).contains(duration), Self.choices.contains(steps), length(gravity) < 10000, Set(driven).count == driven.count,
           driven.allSatisfy({ bodies.indices.contains($0) && bodies[$0].settings.mass == 0 && bodies[$0].shape != .plane }) else { throw ComputeError.invalidBatch }
     (self.driven, begins, self.guests) = (driven, driven.map { BodyPlace(bodies[$0].position, bodies[$0].rotation) }, guests)
@@ -193,21 +194,32 @@ public final class BodyWorld: SolidWorld {
     kept = [(0, try solver.start())]
     told = [BodySolver.Numbers()]
     try load(kept[0])
-    if settles > 0 { before = try Self.before(bodies, cloths, settles, gravity, steps, linked, device) }
   }
-  /// The world before the first tick: all bodies stand as they are given, and cloths that get no ticks there are held.
-  private static func before(_ bodies: [RigidBody], _ cloths: [BodyCloth], _ ticks: Int, _ gravity: SIMD3<Float>, _ steps: Int, _ linked: Bool, _ device: any MTLDevice) throws -> BodyWorld {
+  /// The world before the first tick, if there is anything to do in it: all bodies stand there as they are given. First whatever is to be blown up is, all else held, while nothing weighs anything and no
+  /// wind blows. Then those cloths move that get some ticks for that, in a world of their own.
+  private static func before(_ bodies: [RigidBody], _ cloths: [BodyCloth], _ settles: Int, _ gravity: SIMD3<Float>, _ steps: Int, _ linked: Bool, _ device: any MTLDevice) throws -> BodyWorld? {
+    let blows = cloths.filter { $0.gas != nil }.map { GasInput.ticks($0.size) }.max()
+    guard settles > 0 || blows != nil else { return nil }
     let still = bodies.map { body in
       var settings = RigidSettings(mass: 0)
       (settings.friction, settings.group, settings.mask) = (body.settings.friction, body.settings.group, body.settings.mask)
       return RigidBody(id: body.id, shape: body.shape, position: body.position, rotation: body.rotation, settings: settings)
     }
-    let all = cloths.map { cloth in
-      var cloth = cloth
-      if cloth.settles == 0 { cloth.pins = cloth.points.indices.map { ClothPin($0) } }
-      return cloth
+    func world(_ ticks: Int, _ gravity: SIMD3<Float>, _ what: (BodyCloth) -> BodyCloth.Before) throws -> BodyWorld {
+      let all = cloths.map { cloth in
+        var cloth = cloth
+        cloth.before = what(cloth)
+        if cloth.before == .stands { cloth.pins = (cloth.filling?.nodes.indices ?? cloth.points.indices).map { ClothPin($0) } }
+        if case .blows = cloth.before { (cloth.speeds, cloth.settings.wind) = (nil, .zero) }
+        return cloth
+      }
+      return try BodyWorld(still, [], gravity, ticks, steps, [], [], all, linked, device, first: -ticks)
     }
-    return try BodyWorld(still, [], gravity, ticks, steps, [], [], all, linked, device, settles: 0, first: -ticks)
+    let first = try blows.map { ticks in try world(ticks, .zero) { $0.gas == nil ? .stands : .blows(seconds: Float(ticks) * BodySolver.tick) } }
+    guard settles > 0 else { return first }
+    let all = try world(settles, gravity) { $0.settles > 0 ? .settles : .stands }
+    all.before = first
+    return all
   }
   /// Whether these bodies can be worked out, without doing so: throws what the initializer would.
   public static func validate(_ bodies: [RigidBody], ties: [BodyTie] = [], cloths: [BodyCloth] = [], linked: Bool = true) throws { _ = try BodyInput(bodies, ties: ties, cloths: cloths, linked: linked) }
@@ -344,11 +356,26 @@ public final class BodyWorld: SolidWorld {
   /// Whether what comes before the first tick is worked out.
   public var isSettled: Bool { before == nil }
   /// Where the points of a cloth have got to so far before the first tick, for whoever does not wait until that is there. Nil once it is.
-  public func settling(_ cloth: Int) throws -> [SIMD3<Float>]? { try before.map { try $0.points(of: cloth, at: $0.done) } }
+  public func settling(_ cloth: Int) throws -> [SIMD3<Float>]? { try before.map { try $0.settling(cloth) ?? $0.points(of: cloth, at: $0.done) } }
   /// Where the points of a cloth are at a tick, in the order in which they were given.
   public func points(of cloth: Int, at tick: Int) throws -> [SIMD3<Float>] { try read(cloth, tick, \.place) }
   /// How fast they are, in m/s.
   public func speeds(of cloth: Int, at tick: Int) throws -> [SIMD3<Float>] { try read(cloth, tick, \.speed) }
+  /// Where the nodes are that a cloth is filled with at a tick, in the order in which they were given.
+  public func nodes(of cloth: Int, at tick: Int) throws -> [SIMD3<Float>] { try read(nodes: cloth, tick, \.place) }
+  /// Where they have got to so far before the first tick, as `settling` has it for the points.
+  public func settlingNodes(_ cloth: Int) throws -> [SIMD3<Float>]? { try before.map { try $0.settlingNodes(cloth) ?? $0.nodes(of: cloth, at: $0.done) } }
+  /// How much room the gas in a cloth has at a tick, in m³, and how much harder it pushes there than the air outside, in Pa. Nil for one that is not blown up.
+  public func gas(of cloth: Int, at tick: Int) throws -> (room: Float, pressure: Float)? {
+    guard let all = input.cloth, all.cloths.indices.contains(cloth) else { throw ComputeError.invalidBatch }
+    let one = all.cloths[cloth]
+    guard let k = one.blown, let gas = one.gas else { return nil }
+    let slice = try slice(at: tick), told = solver.clothed!.gas!.told[k]
+    return withExtendedLifetime(slice) {
+      let rows = UnsafeRawPointer(slice.memory.contents + 64 * count).assumingMemoryBound(to: ClothInput.Point.self), room = all.room(of: one) { rows[$0] }
+      return (room, one.isBlowing ? gas.pressure : told.pressure(room))
+    }
+  }
   /// How often cloth goes through itself or through another one at a tick, all of it together.
   public func crossings(at tick: Int) throws -> Int {
     _ = try slice(at: tick)
@@ -364,6 +391,14 @@ public final class BodyWorld: SolidWorld {
       let p = SIMD2(Float(bits & 0xfff), Float(bits >> 12 & 0xfff)) / 4095 * 2 - 1, z = 1 - abs(p.x) - abs(p.y)
       let way = z >= 0 ? SIMD3(p.x, p.y, z) : SIMD3((1 - abs(p.y)) * (p.x >= 0 ? 1 : -1), (1 - abs(p.x)) * (p.y >= 0 ? 1 : -1), z)
       return SIMD4(way / length(way), Float(bits >> 24) / 255)
+    }
+  }
+  private func read(nodes cloth: Int, _ tick: Int, _ what: (ClothInput.Point) -> SIMD3<Float>) throws -> [SIMD3<Float>] {
+    guard let all = input.cloth, all.cloths.indices.contains(cloth), let body = all.cloths[cloth].soft.map({ all.soft!.bodies[$0] }) else { throw ComputeError.invalidBatch }
+    let slice = try slice(at: tick)
+    return withExtendedLifetime(slice) {
+      let rows = UnsafeRawPointer(slice.memory.contents + 64 * count + ClothRoom.bytes(all).nodes).assumingMemoryBound(to: ClothInput.Point.self)
+      return body.nodes.map { what(rows[$0]) }
     }
   }
   private func read(_ cloth: Int, _ tick: Int, _ what: (ClothInput.Point) -> SIMD3<Float>) throws -> [SIMD3<Float>] {
@@ -407,10 +442,10 @@ public final class BodyWorld: SolidWorld {
     guard let before else { return true }
     do {
       if let seconds {
-        guard try before.advance(to: settles, within: seconds) == settles else { return false }
-      } else { try before.reach(settles) }
-      let slice = try before.slice(at: settles)
-      withExtendedLifetime(slice) { solver.begin(with: UnsafeRawPointer(slice.memory.contents + 64 * before.count), &kept[0].state) }
+        guard try before.advance(to: before.duration, within: seconds) == before.duration else { return false }
+      } else { try before.reach(before.duration) }
+      let slice = try before.slice(at: before.duration)
+      withExtendedLifetime(slice) { solver.begin(after: before.solver, UnsafeRawPointer(slice.memory.contents + 64 * before.count), &kept[0].state) }
       self.before = nil
       try load(kept[0])
     } catch {

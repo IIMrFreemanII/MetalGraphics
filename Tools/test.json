@@ -4,6 +4,7 @@
   "ImmediateStorybookTests",
   "MetalGraphicsGeometryTests",
   "MetalGraphicsEffectsTests",
+  "MetalGraphicsPhysicsTests",
   "StorybookTests"
  ],
  "alone": [
